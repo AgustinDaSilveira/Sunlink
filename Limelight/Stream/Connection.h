@@ -17,6 +17,10 @@ typedef struct {
     int totalFrames;
     int receivedFrames;
     int networkDroppedFrames;
+    int framesWithClientTiming;
+    uint64_t totalFrameReceiveTimeUs;
+    uint64_t totalClientQueueTimeUs;
+    uint64_t maxClientQueueTimeUs;
     int totalHostProcessingLatency;
     int framesWithHostProcessingLatency;
     int maxHostProcessingLatency;

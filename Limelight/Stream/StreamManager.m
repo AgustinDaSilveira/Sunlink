@@ -178,15 +178,31 @@
         hostProcessingString = @"";
     }
     
-    float interval = stats.endTime - stats.startTime;
-    return [NSString stringWithFormat:@"Video stream: %dx%d %.2f FPS (Codec: %@)\nFrames dropped by your network connection: %.2f%%\nAverage network latency: %@%@",
+    NSString* clientTimingString = @"\nFrame receive / client queue: N/A";
+    if (stats.framesWithClientTiming > 0) {
+        double microsecondsPerMillisecond = 1000.0;
+        double samples = stats.framesWithClientTiming;
+        clientTimingString = [NSString stringWithFormat:@"\nFrame receive avg: %.1f ms\nClient queue avg/max: %.1f/%.1f ms",
+                              stats.totalFrameReceiveTimeUs / samples / microsecondsPerMillisecond,
+                              stats.totalClientQueueTimeUs / samples / microsecondsPerMillisecond,
+                              stats.maxClientQueueTimeUs / microsecondsPerMillisecond];
+    }
+
+    CFTimeInterval interval = stats.endTime - stats.startTime;
+    double receivedFps = interval > 0 ? stats.receivedFrames / interval : 0;
+    double networkLossPercent = stats.totalFrames > 0 ? 100.0 * stats.networkDroppedFrames / stats.totalFrames : 0;
+    return [NSString stringWithFormat:@"Video stream: %dx%d · %@ · %.2f/%d FPS\nBitrate setting: %.1f Mbps · %@\nNetwork frame loss: %.2f%%\nNetwork RTT: %@%@%@",
             _config.width,
             _config.height,
-            stats.totalFrames / interval,
             [_connection getActiveCodecName],
-            stats.networkDroppedFrames / interval,
+            receivedFps,
+            _config.frameRate,
+            _config.bitRate / 1000.0,
+            _config.useFramePacing ? @"Smoothest Video" : @"Lowest Latency",
+            networkLossPercent,
             latencyString,
-            hostProcessingString];
+            hostProcessingString,
+            clientTimingString];
 }
 
 @end

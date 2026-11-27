@@ -93,7 +93,12 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     else {
         _displayLink.preferredFramesPerSecond = self->frameRate;
     }
-    [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+    NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
+    [_displayLink addToRunLoop:runLoop forMode:NSDefaultRunLoopMode];
+#if !TARGET_OS_TV
+    // Keep submitting video while UIKit tracks a scroll or drag.
+    [_displayLink addToRunLoop:runLoop forMode:UITrackingRunLoopMode];
+#endif
 }
 
 // TODO: Refactor this
@@ -578,6 +583,16 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
         CFRelease(frameBlockBuffer);
         return DR_NEED_IDR;
     }
+
+#if !TARGET_OS_TV
+    if (!framePacing) {
+        CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, true);
+        if (attachments != NULL && CFArrayGetCount(attachments) != 0) {
+            CFMutableDictionaryRef sampleAttachments = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+            CFDictionarySetValue(sampleAttachments, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+        }
+    }
+#endif
 
     // Enqueue the next frame
     [self->displayLayer enqueueSampleBuffer:sampleBuffer];

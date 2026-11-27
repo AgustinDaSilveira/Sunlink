@@ -146,6 +146,7 @@ void DrStop(void)
 
 int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
 {
+    uint64_t submitTimeUs = LiGetMicroseconds();
     int offset = 0;
     int ret;
     unsigned char* data = (unsigned char*) malloc(decodeUnit->fullLength);
@@ -154,7 +155,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
         return DR_NEED_IDR;
     }
     
-    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval now = submitTimeUs / 1000000.0;
     if (!lastFrameNumber) {
         currentVideoStats.startTime = now;
         lastFrameNumber = decodeUnit->frameNumber;
@@ -193,6 +194,17 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
     
     currentVideoStats.receivedFrames++;
     currentVideoStats.totalFrames++;
+
+    if (decodeUnit->receiveTimeUs != 0 && decodeUnit->receiveTimeUs <= decodeUnit->enqueueTimeUs &&
+        decodeUnit->enqueueTimeUs <= submitTimeUs) {
+        uint64_t queueTimeUs = submitTimeUs - decodeUnit->enqueueTimeUs;
+        currentVideoStats.framesWithClientTiming++;
+        currentVideoStats.totalFrameReceiveTimeUs += decodeUnit->enqueueTimeUs - decodeUnit->receiveTimeUs;
+        currentVideoStats.totalClientQueueTimeUs += queueTimeUs;
+        if (queueTimeUs > currentVideoStats.maxClientQueueTimeUs) {
+            currentVideoStats.maxClientQueueTimeUs = queueTimeUs;
+        }
+    }
 
     PLENTRY entry = decodeUnit->bufferList;
     while (entry != NULL) {
