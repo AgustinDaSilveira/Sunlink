@@ -45,6 +45,21 @@ static int audioFrameSize;
 
 static VideoDecoderRenderer* renderer;
 
+#if !TARGET_OS_TV && defined(LI_FF_CURSOR_SHAPE)
+static void ClCursorShape(uint8_t width, uint8_t height, uint8_t hotX, uint8_t hotY, const uint8_t* bgra)
+{
+    @autoreleasepool {
+        id<ConnectionCallbacks> callbacks = _callbacks;
+        if ([callbacks respondsToSelector:@selector(remoteCursorShape:width:height:hotX:hotY:)]) {
+            NSData *pixels = [NSData dataWithBytes:bgra length:(NSUInteger)width * height * 4];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [callbacks remoteCursorShape:pixels width:width height:height hotX:hotX hotY:hotY];
+            });
+        }
+    }
+}
+#endif
+
 int DrDecoderSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags)
 {
     [renderer setupWithVideoFormat:videoFormat width:width height:height frameRate:redrawRate];
@@ -491,6 +506,9 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     _clCallbacks.rumbleTriggers = ClRumbleTriggers;
     _clCallbacks.setMotionEventState = ClSetMotionEventState;
     _clCallbacks.setControllerLED = ClSetControllerLED;
+#if !TARGET_OS_TV && defined(LI_FF_CURSOR_SHAPE)
+    _clCallbacks.cursorShape = ClCursorShape;
+#endif
 
     return self;
 }

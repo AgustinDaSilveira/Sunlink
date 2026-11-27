@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B2AEC31126FD118000750011 /* MouseInputSettings.m in Sources */ = {isa = PBXBuildFile; fileRef = B2AEC30126FD118000750011 /* MouseInputSettings.m */; };
+		B2AEC31326FD118000750011 /* MouseSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = B2AEC30326FD118000750011 /* MouseSettingsViewController.m */; };
 		693B3A9B218638CD00982F7B /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 693B3A9A218638CD00982F7B /* Settings.bundle */; };
 		98181BE92791277400E43572 /* libSDL2.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 98181BE82791275D00E43572 /* libSDL2.a */; };
 		98181BEB2791278F00E43572 /* libSDL2.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 98181BEA2791278300E43572 /* libSDL2.a */; };
@@ -170,6 +172,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		B2AEC30026FD118000750011 /* MouseInputSettings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MouseInputSettings.h; sourceTree = "<group>"; };
+		B2AEC30126FD118000750011 /* MouseInputSettings.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MouseInputSettings.m; sourceTree = "<group>"; };
+		B2AEC30226FD118000750011 /* MouseSettingsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MouseSettingsViewController.h; sourceTree = "<group>"; };
+		B2AEC30326FD118000750011 /* MouseSettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MouseSettingsViewController.m; sourceTree = "<group>"; };
+		B2AEC30426FD118000750011 /* MouseGeometry.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MouseGeometry.h; sourceTree = "<group>"; };
+		B2AEC30526FD118000750011 /* RemoteCursorCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RemoteCursorCapture.h; sourceTree = "<group>"; };
 		566E9D2B2770B23A00EF7BFE /* Moonlight v1.7.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "Moonlight v1.7.xcdatamodel"; sourceTree = "<group>"; };
 		693B3A9A218638CD00982F7B /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
 		9803CCAB254F9EAF00EE185E /* ConnectionCallbacks.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ConnectionCallbacks.h; sourceTree = "<group>"; };
@@ -505,6 +513,10 @@
 				FB89460B19F646E200339C8A /* ControllerSupport.m */,
 				FB89460C19F646E200339C8A /* StreamView.h */,
 				FB89460D19F646E200339C8A /* StreamView.m */,
+				B2AEC30026FD118000750011 /* MouseInputSettings.h */,
+				B2AEC30126FD118000750011 /* MouseInputSettings.m */,
+				B2AEC30426FD118000750011 /* MouseGeometry.h */,
+				B2AEC30526FD118000750011 /* RemoteCursorCapture.h */,
 				FB4678EB1A50C40900377732 /* OnScreenControls.h */,
 				FB4678EC1A50C40900377732 /* OnScreenControls.m */,
 				FB1A674B2131E65900507771 /* KeyboardSupport.h */,
@@ -577,6 +589,8 @@
 				FB89462719F646E200339C8A /* StreamFrameViewController.m */,
 				FBD3494E19FF2174002D2A60 /* SettingsViewController.h */,
 				FBD3494F19FF2174002D2A60 /* SettingsViewController.m */,
+				B2AEC30226FD118000750011 /* MouseSettingsViewController.h */,
+				B2AEC30326FD118000750011 /* MouseSettingsViewController.m */,
 				FB4A23B61A9D3637004D2EF2 /* LoadingFrameViewController.h */,
 				FB4A23B71A9D3637004D2EF2 /* LoadingFrameViewController.m */,
 			);
@@ -906,6 +920,8 @@
 				FBD3495319FF36FB002D2A60 /* SWRevealViewController.m in Sources */,
 				FB1D59971BBCCB6400F482CA /* ComputerScrollView.m in Sources */,
 				FBD3495019FF2174002D2A60 /* SettingsViewController.m in Sources */,
+				B2AEC31126FD118000750011 /* MouseInputSettings.m in Sources */,
+				B2AEC31326FD118000750011 /* MouseSettingsViewController.m in Sources */,
 				FB89462C19F646E200339C8A /* HttpManager.m in Sources */,
 				FB89462D19F646E200339C8A /* MDNSManager.m in Sources */,
 				FB89462B19F646E200339C8A /* StreamView.m in Sources */,

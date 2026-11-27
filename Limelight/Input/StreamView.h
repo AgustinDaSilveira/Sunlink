@@ -21,7 +21,7 @@
 #if TARGET_OS_TV
 @interface StreamView : UIView <X1KitMouseDelegate, UITextFieldDelegate>
 #else
-@interface StreamView : UIView <X1KitMouseDelegate, UITextFieldDelegate, UIPointerInteractionDelegate>
+@interface StreamView : UIView <X1KitMouseDelegate, UITextFieldDelegate, UIPointerInteractionDelegate, UIGestureRecognizerDelegate>
 #endif
 
 - (void) setupStreamView:(ControllerSupport*)controllerSupport
@@ -29,9 +29,19 @@
                   config:(StreamConfiguration*)streamConfig;
 - (void) showOnScreenControls;
 - (OnScreenControlsLevel) getCurrentOscState;
+- (void) installVideoDisplayLayer:(CALayer*)layer;
+- (void) setStreamVideoWidth:(int)width height:(int)height;
 
 #if !TARGET_OS_TV
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
+- (void) applyMouseSettings:(MouseInputSettings*)settings;
+- (void) setMouseInputActive:(BOOL)active;
+- (void) resetPointerInput;
+- (void) updateMouseDiagnostics;
+- (void) updatePointerForVideoGeometry;
+@property(nonatomic, copy) NSString *remoteCursorStatus;
+- (void)setRemoteCursorPixels:(NSData*)pixels width:(uint8_t)width height:(uint8_t)height
+                        hotX:(uint8_t)hotX hotY:(uint8_t)hotY;
 #endif
 
 @end

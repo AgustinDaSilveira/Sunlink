@@ -1,0 +1,49 @@
+name: Build iPadOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Apply the cursor shape patch
+        run: git -C moonlight-common/moonlight-common-c apply ../../patches/moonlight-common-c-cursor-shape.patch
+
+      - name: Download the iOS platform
+        run: xcodebuild -downloadPlatform iOS
+
+      - name: Build for a physical device
+        run: |
+          xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/moonlight-build" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.moondark.Moonlight CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package the unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/moonlight-build/Build/Products/Release-iphoneos/Moonlight.app"
+          lipo -verify_arch arm64 "$app/Moonlight"
+          package="$RUNNER_TEMP/moonlight-package"
+          mkdir -p "$package/Payload"
+          ditto "$app" "$package/Payload/Moonlight.app"
+          ditto -c -k --norsrc --keepParent "$package/Payload" "$RUNNER_TEMP/Moonlight-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Moonlight-unsigned.ipa"
+
+      - name: Upload the device IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Moonlight-iPadOS
+          path: ${{ runner.temp }}/Moonlight-unsigned.ipa
+          if-no-files-found: error

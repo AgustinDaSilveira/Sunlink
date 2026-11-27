@@ -12,6 +12,10 @@
 #import "StreamManager.h"
 #import "ControllerSupport.h"
 #import "DataManager.h"
+#if !TARGET_OS_TV
+#import "MouseSettingsViewController.h"
+#include "RemoteCursorCapture.h"
+#endif
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -47,9 +51,18 @@
     UIScrollView *_scrollView;
     BOOL _userIsInteracting;
     CGSize _keyboardSize;
+    CGSize _streamViewportSize;
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
+    UIScreenEdgePanGestureRecognizer *_mouseSettingsSwipeRecognizer;
+    MouseInputSettings *_mouseSettings;
+    BOOL _mouseStreamConnected;
+    BOOL _mouseSettingsOpen;
+    BOOL _mouseInputAvailable;
+    BOOL _supportsRemoteCursorCapture;
+    BOOL _remoteCursorSuppressionSent;
+    BOOL _remoteCursorShapeSubscribed;
 #endif
 }
 
@@ -59,6 +72,7 @@
     
 #if !TARGET_OS_TV
     [[self revealViewController] setPrimaryViewController:self];
+    [self updateMouseInputAvailability];
 #endif
 }
 
@@ -107,7 +121,7 @@
     _controllerSupport = [[ControllerSupport alloc] initWithConfig:self.streamConfig delegate:self];
     _inactivityTimer = nil;
     
-    _streamView = [[StreamView alloc] initWithFrame:self.view.frame];
+    _streamView = [[StreamView alloc] initWithFrame:self.view.bounds];
     [_streamView setupStreamView:_controllerSupport interactionDelegate:self config:self.streamConfig];
     
 #if TARGET_OS_TV
@@ -133,8 +147,27 @@
     _exitSwipeRecognizer.edges = UIRectEdgeLeft;
     _exitSwipeRecognizer.delaysTouchesBegan = NO;
     _exitSwipeRecognizer.delaysTouchesEnded = NO;
+    _exitSwipeRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
     
     [self.view addGestureRecognizer:_exitSwipeRecognizer];
+    if (@available(iOS 14.0, *)) {
+        _mouseSettingsSwipeRecognizer = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(mouseSettingsEdgeSwiped:)];
+        _mouseSettingsSwipeRecognizer.edges = UIRectEdgeRight;
+        _mouseSettingsSwipeRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
+        _mouseSettingsSwipeRecognizer.delaysTouchesBegan = YES;
+        [self.view addGestureRecognizer:_mouseSettingsSwipeRecognizer];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pointerLockChanged:)
+                                                     name:UIPointerLockStateDidChangeNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mouseSceneFocusChanged:)
+                                                     name:UISceneWillDeactivateNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mouseSceneFocusChanged:)
+                                                     name:UISceneDidActivateNotification object:nil];
+    }
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mouseWindowFocusChanged:)
+                                                 name:UIWindowDidResignKeyNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mouseWindowFocusChanged:)
+                                                 name:UIWindowDidBecomeKeyNotification object:nil];
+    [self applyMouseSettings];
 #endif
     
     _tipLabel = [[UILabel alloc] init];
@@ -143,7 +176,11 @@
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Tip: Swipe from the left edge to disconnect from your PC"];
+    if (@available(iOS 14.0, *)) {
+        _tipLabel.text = @"Swipe left edge to disconnect or right edge for mouse settings";
+    } else {
+        _tipLabel.text = @"Tip: Swipe from the left edge to disconnect from your PC";
+    }
 #endif
     
     [_tipLabel sizeToFit];
@@ -188,14 +225,16 @@
     
     // Only enable scroll and zoom in absolute touch mode
     if (_settings.absoluteTouchMode) {
-        _scrollView = [[UIScrollView alloc] initWithFrame:self.view.frame];
+        _scrollView = [[UIScrollView alloc] initWithFrame:self.view.bounds];
 #if !TARGET_OS_TV
         [_scrollView.panGestureRecognizer setMinimumNumberOfTouches:2];
+        _scrollView.panGestureRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
 #endif
         [_scrollView setShowsHorizontalScrollIndicator:NO];
         [_scrollView setShowsVerticalScrollIndicator:NO];
         [_scrollView setDelegate:self];
         [_scrollView setMaximumZoomScale:10.0f];
+        _scrollView.contentSize = _streamView.bounds.size;
         
         // Add StreamView inside a UIScrollView for absolute mode
         [_scrollView addSubview:_streamView];
@@ -211,13 +250,48 @@
     [self.view addSubview:_tipLabel];
 }
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect viewport = self.view.bounds;
+    if (CGSizeEqualToSize(viewport.size, _streamViewportSize)) {
+        return;
+    }
+    _streamViewportSize = viewport.size;
+    if (_scrollView) {
+        // Resizing changes the aspect-fit rectangle. Return to the full image.
+        [_scrollView setZoomScale:1 animated:NO];
+        _scrollView.frame = viewport;
+        _streamView.frame = (CGRect){CGPointZero, viewport.size};
+        _scrollView.contentSize = viewport.size;
+        _scrollView.contentOffset = CGPointZero;
+    } else {
+        _streamView.frame = viewport;
+    }
+    _stageLabel.center = CGPointMake(CGRectGetMidX(viewport), CGRectGetMidY(viewport));
+    _spinner.center = CGPointMake(CGRectGetMidX(viewport), CGRectGetMidY(viewport) - _stageLabel.frame.size.height);
+    _tipLabel.center = CGPointMake(CGRectGetMidX(viewport), CGRectGetMinY(viewport) + viewport.size.height * 0.9);
+}
+
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
     return _streamView;
 }
 
+#if !TARGET_OS_TV
+- (void)scrollViewDidScroll:(UIScrollView*)scrollView {
+    [_streamView updatePointerForVideoGeometry];
+}
+
+- (void)scrollViewDidZoom:(UIScrollView*)scrollView {
+    [_streamView updatePointerForVideoGeometry];
+}
+#endif
+
 - (void)willMoveToParentViewController:(UIViewController *)parent {
     // Only cleanup when we're being destroyed
     if (parent == nil) {
+#if !TARGET_OS_TV
+        [self finishMouseSession];
+#endif
         [_controllerSupport cleanup];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         [_streamMan stopStream];
@@ -306,6 +380,13 @@
 }
 
 - (void) returnToMainFrame {
+#if !TARGET_OS_TV
+    [self finishMouseSession];
+    if (_mouseSettingsOpen) {
+        [self dismissViewControllerAnimated:NO completion:nil];
+        _mouseSettingsOpen = NO;
+    }
+#endif
     // Reset display mode back to default
     [self updatePreferredDisplayMode:NO];
     
@@ -322,6 +403,7 @@
     }
     
 #if !TARGET_OS_TV
+    [self setMouseInputAvailable:NO];
     // Terminate the stream if the app is inactive for 60 seconds
     Log(LOG_I, @"Starting inactivity termination timer");
     _inactivityTimer = [NSTimer scheduledTimerWithTimeInterval:60
@@ -341,6 +423,9 @@
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
+#if !TARGET_OS_TV
+    [self updateMouseInputAvailability];
+#endif
     // Stop the background timer, since we're foregrounded again
     if (_inactivityTimer != nil) {
         Log(LOG_I, @"Stopping inactivity timer after becoming active again");
@@ -378,6 +463,14 @@
         [self->_streamView showOnScreenControls];
         
         [self->_controllerSupport connectionEstablished];
+#if !TARGET_OS_TV
+        if (self.parentViewController) {
+            self->_mouseStreamConnected = YES;
+            self->_supportsRemoteCursorCapture = (LiGetHostFeatureFlags() & ML_CURSOR_CAPTURE_FEATURE) != 0;
+            [self updateRemoteCursorCapture];
+            [self updateMouseInputAvailability];
+        }
+#endif
         
         if (self->_settings.statsOverlay) {
             self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
@@ -396,6 +489,9 @@
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
     
     dispatch_async(dispatch_get_main_queue(), ^{
+#if !TARGET_OS_TV
+        [self finishMouseSession];
+#endif
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
@@ -464,7 +560,13 @@
         [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
-        [self presentViewController:conTermAlert animated:YES completion:nil];
+        if (self.presentedViewController) {
+            [self dismissViewControllerAnimated:NO completion:^{
+                [self presentViewController:conTermAlert animated:YES completion:nil];
+            }];
+        } else {
+            [self presentViewController:conTermAlert animated:YES completion:nil];
+        }
     });
 
     [_streamMan stopStream];
@@ -641,6 +743,7 @@
 
 - (void)mousePresenceChanged {
 #if !TARGET_OS_TV
+    [_streamView resetPointerInput];
     if (@available(iOS 14.0, *)) {
         [self setNeedsUpdateOfPrefersPointerLocked];
     }
@@ -677,6 +780,145 @@
 }
 
 #if !TARGET_OS_TV
+- (void)applyMouseSettings {
+    _mouseSettings = [MouseInputSettings load];
+    [_streamView applyMouseSettings:_mouseSettings];
+    [_controllerSupport applyMouseSettings:_mouseSettings];
+    [self updateRemoteCursorCapture];
+    if (@available(iOS 14.0, *)) {
+        [self setNeedsUpdateOfPrefersPointerLocked];
+    }
+}
+
+- (void)setMouseInputAvailable:(BOOL)available {
+    _mouseInputAvailable = available;
+    [_streamView setMouseInputActive:available];
+    [_controllerSupport setMouseInputActive:available];
+    if (@available(iOS 14.0, *)) {
+        [self setNeedsUpdateOfPrefersPointerLocked];
+    }
+}
+
+- (void)updateMouseInputAvailability {
+    BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = self.view.window.windowScene;
+        active = active && (!scene || scene.activationState == UISceneActivationStateForegroundActive);
+    }
+    [self setMouseInputAvailable:_mouseStreamConnected && !_mouseSettingsOpen && self.view.window.isKeyWindow && active];
+}
+
+- (void)finishMouseSession {
+    _mouseStreamConnected = NO;
+    [self setMouseInputAvailable:NO];
+    [self updateRemoteCursorCapture];
+    _supportsRemoteCursorCapture = NO;
+}
+
+- (void)updateRemoteCursorCapture {
+    NSString *status = @"unverified (stock host)";
+    if (_supportsRemoteCursorCapture) {
+        BOOL hide = _mouseStreamConnected && _mouseSettings.mode == MouseInputModeNativeDesktop &&
+                    _mouseSettings.hideRemoteCursor;
+        if (hide == _remoteCursorSuppressionSent || MLSetRemoteCursorHidden(hide) == 0) {
+            _remoteCursorSuppressionSent = hide;
+            status = hide ? @"hide requested" : @"host preference";
+        } else {
+            status = @"request could not be queued";
+        }
+    }
+#ifdef LI_FF_CURSOR_SHAPE
+    if ((_mouseStreamConnected || _remoteCursorShapeSubscribed) && (LiGetHostFeatureFlags() & LI_FF_CURSOR_SHAPE)) {
+        BOOL subscribe = _mouseStreamConnected && _mouseSettings.mode == MouseInputModeNativeDesktop &&
+                         _mouseSettings.localCursor && _mouseSettings.appearance == MouseCursorAppearanceWindows;
+        if (subscribe != _remoteCursorShapeSubscribed && MLSetRemoteCursorShapeSubscription(subscribe) == 0) {
+            _remoteCursorShapeSubscribed = subscribe;
+            if (!subscribe) {
+                [_streamView setRemoteCursorPixels:nil width:0 height:0 hotX:0 hotY:0];
+            }
+        }
+    }
+#endif
+    _streamView.remoteCursorStatus = status;
+    [_streamView updateMouseDiagnostics];
+}
+
+- (void)remoteCursorShape:(NSData*)pixels width:(uint8_t)width height:(uint8_t)height
+                     hotX:(uint8_t)hotX hotY:(uint8_t)hotY {
+    if (_mouseStreamConnected && _remoteCursorShapeSubscribed) {
+        [_streamView setRemoteCursorPixels:pixels width:width height:height hotX:hotX hotY:hotY];
+    }
+}
+
+- (void)mouseWindowFocusChanged:(NSNotification*)notification {
+    if (notification.object == self.view.window) {
+        [self updateMouseInputAvailability];
+    }
+}
+
+- (void)mouseSceneFocusChanged:(NSNotification*)notification {
+    if (@available(iOS 13.0, *)) {
+        if (notification.object == self.view.window.windowScene) {
+            if ([notification.name isEqualToString:UISceneWillDeactivateNotification]) {
+                [self setMouseInputAvailable:NO];
+            } else {
+                [self updateMouseInputAvailability];
+            }
+        }
+    }
+}
+
+- (void)pointerLockChanged:(NSNotification*)notification {
+    if (@available(iOS 14.0, *)) {
+        UIPointerLockState *lock = self.view.window.windowScene.pointerLockState;
+        if (lock && !lock.locked && _mouseSettings.mode != MouseInputModeNativeDesktop) {
+            [_streamView resetPointerInput];
+            [_controllerSupport setMouseInputActive:NO];
+            [_controllerSupport setMouseInputActive:_mouseInputAvailable];
+        }
+    }
+    [_streamView updateMouseDiagnostics];
+}
+
+- (void)mouseSettingsEdgeSwiped:(UIScreenEdgePanGestureRecognizer*)gesture {
+    if (gesture.state == UIGestureRecognizerStateRecognized) {
+        [self openMouseInputSettings];
+    }
+}
+
+- (void)openMouseInputSettings {
+    if (!_mouseStreamConnected || _mouseSettingsOpen || self.presentedViewController) {
+        return;
+    }
+    _mouseSettingsOpen = YES;
+    [self updateMouseInputAvailability];
+    __weak StreamFrameViewController *weakSelf = self;
+    UINavigationController *navigation = [MouseSettingsViewController navigationControllerWithDone:^{
+        StreamFrameViewController *controller = weakSelf;
+        if (controller) {
+            controller->_mouseSettingsOpen = NO;
+            [controller updateMouseInputAvailability];
+            [controller->_streamView becomeFirstResponder];
+        }
+    } apply:^{
+        [weakSelf applyMouseSettings];
+    }];
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (NSArray<UIKeyCommand*>*)keyCommands {
+    if (@available(iOS 14.0, *)) {
+        UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"m" modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
+                                                          action:@selector(openMouseInputSettings)];
+        command.discoverabilityTitle = @"Mouse Input Mode";
+        if (@available(iOS 15.0, *)) {
+            command.wantsPriorityOverSystemBehavior = YES;
+        }
+        return @[command];
+    }
+    return [super keyCommands];
+}
+
 // Require a confirmation when streaming to activate a system gesture
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
     return UIRectEdgeAll;
@@ -707,7 +949,7 @@
     // Pointer lock breaks the UIKit mouse APIs, which is a problem because
     // GCMouse is horribly broken on iOS 14.0 for certain mice. Only lock
     // the cursor if there is a GCMouse present.
-    return [GCMouse mice].count > 0;
+    return _mouseInputAvailable && _mouseSettings.mode != MouseInputModeNativeDesktop && GCMouse.mice.count > 0;
 }
 #endif
 

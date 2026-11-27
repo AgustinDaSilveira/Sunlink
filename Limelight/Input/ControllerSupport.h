@@ -8,6 +8,9 @@
 
 #import "StreamConfiguration.h"
 #import "Controller.h"
+#if !TARGET_OS_TV
+#import "MouseInputSettings.h"
+#endif
 
 @class OnScreenControls;
 
@@ -26,6 +29,11 @@
 
 -(void) initAutoOnScreenControlMode:(OnScreenControls*)osc;
 -(void) cleanup;
+#if !TARGET_OS_TV
+-(void) applyMouseSettings:(MouseInputSettings*)settings;
+-(void) setMouseInputActive:(BOOL)active;
+@property(nonatomic, copy) void (^mouseMotionReported)(short x, short y);
+#endif
 -(Controller*) getOscController;
 
 -(void) updateLeftStick:(Controller*)controller x:(short)x y:(short)y;

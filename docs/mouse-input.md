@@ -1,0 +1,127 @@
+# Mouse absoluto y cursor local en iPadOS
+
+## Uso
+
+Abre **Settings → Mouse Input Mode**. Durante una sesión, desliza desde el borde derecho o usa **⌘⇧M**. Pulsa **Done** para continuar la misma sesión. Las opciones se guardan en el iPad. **Restore Defaults** vuelve a Legacy para conservar el comportamiento de las instalaciones existentes.
+
+| Modo | Movimiento y cursor |
+| --- | --- |
+| **Native Desktop Mode** | Recomendado para escritorio. iPadOS controla velocidad, aceleración, posición y cursor nativo. Moonlight envía coordenadas absolutas. |
+| **Raw Gaming Mode** | Movimiento relativo de `GCMouse` y solicitud de pointer lock. Sensibilidad general y por eje de 0,10× a 5,00×, con 1,00× de fábrica. La aceleración opcional empieza en cero. |
+| **Legacy Mode** | Usa la captura relativa y el divisor originales con `GCMouse`, además del fallback de UIKit y Citrix X1. |
+
+En escritorio, **Native iPadOS Cursor** usa el cursor del sistema. **Windows Cursor** usa la imagen y el punto activo del host cuando está disponible, con una flecha local de reserva. **Custom Cursor** permite ajustar forma, tamaño y color. En escritorio y gaming, la inversión se aplica a ambos ejes de la rueda. El diagnóstico muestra el modo, puntos locales, posición absoluta encolada o delta relativo, última frecuencia medida, pantalla lógica y física, vídeo y recorte efectivo, y el estado de pointer lock que publica iPadOS.
+
+### Sunshine estándar
+
+Selecciona **Native Desktop Mode** y **Native iPadOS Cursor**. Si ves el cursor de Windows en el vídeo, pulsa **Ctrl + Alt + Shift + N** una vez. Si lo ocultaste, vuelve a pulsar el atajo para restaurarlo antes de jugar o terminar. El atajo es un toggle global de Sunshine. El diagnóstico indica que Moonlight desconoce el estado en esta versión. [Atajo de Sunshine](https://github.com/LizardByte/Sunshine/blob/master/docs/getting_started.md)
+
+### Sunshine con la extensión
+
+**Hide Remote Cursor** aplica la supresión por sesión. Al cambiar a gaming o Legacy, o cuando termina el canal de control, el host retira la solicitud y vuelve a su preferencia manual. Si varios clientes comparten la misma captura, cualquiera de sus solicitudes activas mantiene suprimida la composición. El diagnóstico indica el envío de la solicitud. El protocolo no devuelve confirmación de los píxeles capturados.
+
+## Arquitectura
+
+- **Entrada y presentación local.** `UIHoverGestureRecognizer` obtiene el hover en puntos. `UITouchTypeIndirectPointer` y `UIEvent.buttonMask` aportan posición y botón durante clics y arrastres. Se conserva el cursor del sistema en la opción nativa y UIKit recibe el movimiento sin solicitar pointer lock. `UIPointerInteraction` oculta el cursor en la zona de vídeo cuando se usa una capa alternativa o se desactiva **Local Cursor**. Las capas alternativas se actualizan desde el evento de entrada. [Apple, entrada de mouse y trackpad](https://developer.apple.com/videos/play/wwdc2020/10094/) · [API de puntero](https://developer.apple.com/documentation/uikit/integrating-pointer-interactions-into-your-ipad-app)
+- **Posición y orden.** El vídeo y el puntero comparten la misma geometría de *aspect fit*. UIKit convierte el punto al espacio del vídeo, incluso con zoom o desplazamiento. El cliente usa las dimensiones del stream como referencia de `LiSendMousePositionEvent` y Sunshine ubica el punto en el monitor capturado. Un clic fuerza la posición del `UITouch` antes del botón. `moonlight-common-c` agrupa posiciones consecutivas y termina el lote en cada transición de botón. Sunshine estándar puede diferir 10 ms la liberación del botón izquierdo después de entrada absoluta para reconocer un clic derecho emulado por toque. La extensión distingue los botones físicos de escritorio y los aplica de inmediato. [Corrección upstream](https://github.com/moonlight-stream/moonlight-common-c/commit/421bd74e0184a5cfd760efbf84433134c6f6e00b) · [Entrada en Sunshine](https://github.com/LizardByte/Sunshine/blob/master/src/input.cpp)
+- **Bordes y foco.** Hover y pulsaciones nuevas solo se transmiten dentro del vídeo visible. Un arrastre iniciado dentro continúa con coordenadas limitadas al borde visible y se libera aunque termine fuera. UIKit conserva sus gestos del sistema fuera del área de control. Cambiar de modo, perder el foco, cancelar la interacción o desconectar un dispositivo conocido libera los botones que Moonlight registró. Al cambiar las dimensiones de la ventana, se restablece el zoom para mostrar la imagen completa.
+- **Gaming.** Los callbacks de `GCMouse` conservan las fracciones de cada eje. El multiplicador opcional de aceleración aumenta con la magnitud del delta de la muestra. La ruta UIKit de clics se ignora en este modo y los gestos de rueda siguen una sola ruta. iPadOS puede rechazar pointer lock en una ventana sin pantalla completa. [Restricciones de pointer lock](https://developer.apple.com/documentation/uikit/uiviewcontroller/preferspointerlocked)
+- **Composición del host.** La extensión combina la preferencia manual de Sunshine y las solicitudes activas por sesión. DXGI aplica ese valor al componer su imagen de cursor separada y WGC lo aplica con `IsCursorCaptureEnabled`. El cursor lógico de Windows sigue activo. Si el cursor ya forma parte de la imagen entregada por el capturador o lo dibuja una aplicación, la exclusión de la capa de cursor no puede retirar esos píxeles. [DXGI](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api) · [WGC](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.iscursorcaptureenabled)
+- **Forma del host.** Sunshine anuncia las extensiones mediante SDP. La solicitud explícita viaja por el canal cifrado de entrada existente. En **Windows Cursor**, Sunshine observa cambios de cursor en la captura y envía BGRA premultiplicado, dimensiones y punto activo en un mensaje cifrado de control. Usa una imagen por forma de hasta 64 × 64 y una representación fija para píxeles que Windows invierte contra el fondo. Moonlight posiciona esa capa con UIKit aunque aún esté esperando una forma. [GetCursorInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getcursorinfo) · [DrawIconEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-drawiconex)
+
+### Referencias upstream revisadas
+
+- [Moonlight iOS #491](https://github.com/moonlight-stream/moonlight-ios/issues/491) y [#675](https://github.com/moonlight-stream/moonlight-ios/issues/675) documentan sensibilidad baja en trackpads. [#689](https://github.com/moonlight-stream/moonlight-ios/pull/689) propone ajustar la velocidad relativa. [#563](https://github.com/moonlight-stream/moonlight-ios/pull/563) aplica sensibilidad al trackpad táctil de Moonlight.
+- [#711](https://github.com/moonlight-stream/moonlight-ios/issues/711) registra un caso de doble cursor. [#723](https://github.com/moonlight-stream/moonlight-ios/issues/723) solicita señales absolutas tras observar un problema en un juego.
+- [Moonlight Qt, manejo de mouse](https://github.com/moonlight-stream/moonlight-qt/blob/master/app/streaming/input/mouse.cpp) usa coordenadas absolutas en escritorio, filtra pulsaciones fuera del vídeo y permite completar un arrastre al salir de esa zona. La visibilidad del cursor local también se decide en el cliente.
+
+## Compilar con Xcode
+
+Usa un Mac con una versión de Xcode que admita el iPadOS del dispositivo. Abre el directorio modificado `moonlight-ios`. El checkout de este workspace incluye los submódulos y el parche opcional de forma. Para reconstruir el estado en otro checkout que contenga los cambios del cliente:
+
+```sh
+git submodule update --init --recursive
+git -C moonlight-common/moonlight-common-c switch --detach 421bd74e0184a5cfd760efbf84433134c6f6e00b
+git -C moonlight-common/moonlight-common-c submodule update --init --recursive
+```
+
+Para **Windows Cursor** dinámico, aplica el parche si la copia del submódulo todavía no lo tiene. Los modos de entrada y el control de composición se compilan también con la revisión upstream sin ese parche.
+
+```sh
+git -C moonlight-common/moonlight-common-c apply ../../patches/moonlight-common-c-cursor-shape.patch
+```
+
+Abre `Moonlight.xcodeproj`, resuelve los paquetes Swift y selecciona el esquema **Moonlight**. Para comprobar una compilación de simulador:
+
+```sh
+xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Debug \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+Para la extensión del host, usa el checkout modificado de `sunshine` en Windows. Sigue la guía upstream de dependencias MSYS2 UCRT64, inicializa sus submódulos y ejecuta sus pasos de configuración y compilación CMake. Sunshine estándar sigue siendo suficiente para usar el mouse absoluto con ocultación manual. [Compilación de Sunshine](https://github.com/LizardByte/Sunshine/blob/master/docs/building.md)
+
+## Firma e instalación en iPadOS
+
+1. Conecta y empareja el iPad con el Mac, y selecciónalo como destino del esquema **Moonlight**.
+2. En **Signing & Capabilities** del target **Moonlight**, activa **Automatically manage signing**, elige tu equipo y usa un identificador de paquete único.
+3. Cuando Xcode lo solicite, activa **Modo de desarrollador** en el iPad desde **Configuración → Privacidad y seguridad**, reinicia y confirma.
+4. Pulsa **Run** en Xcode. Abre la app, permite el acceso a la red local y empareja Sunshine.
+
+[Apple, ejecutar en un dispositivo](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) · [Modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+
+## Compilar e instalar desde Windows
+
+1. Sube este checkout de Moonlight iOS a un repositorio tuyo en GitHub. Incluye los archivos modificados, la referencia del submódulo `421bd74e` y el parche opcional guardado en `patches/`. El workflow debe estar en la rama predeterminada del repositorio para lanzarlo manualmente. [GitHub · Ejecutar un workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+2. En GitHub, abre **Actions → Build iPadOS IPA → Run workflow**. Descarga **Moonlight-iPadOS** cuando termine y extrae `Moonlight-unsigned.ipa`. El workflow usa un runner macOS, aplica el parche de forma y compila para un iPad físico. [GitHub · Descargar artefactos](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+3. Instala **AltServer** en Windows según su guía oficial y conecta el iPad por USB. Mantén pulsada **Mayús** al abrir el menú de AltServer y elige **Sideload .ipa…**. Selecciona el archivo, el iPad y tu cuenta de Apple. Activa **Modo de desarrollador** en el iPad para abrir la app. [AltStore · Instalación en Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) · [AltServer · Instalación directa de IPA](https://faq.altstore.io/release-notes/altserver) · [Apple · Modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+
+La firma se hace en Windows. Con una cuenta gratuita, renueva la firma cada siete días. Los repositorios privados de GitHub consumen el cupo de GitHub Actions de su propietario. [Apple · Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) · [GitHub · Runners alojados](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
+## Pruebas ejecutadas
+
+| Comprobación | Resultado |
+| --- | --- |
+| `Tests/mouse_geometry_test.c`, GCC 14 en Windows | Pasó. Mapeo Retina 2752 × 2064 con diferencias de hasta un píxel de referencia, barras, recorte, rotación y movimiento fraccionario. |
+| `Tests/mouse_queue_test.c`, GCC 14 en Windows | Pasó. La cola real conserva posición, pulsación, arrastre, liberación y movimiento posterior aunque el lector todavía no haya drenado la cola. Serialización verificada de los cuatro comandos de cursor y de la marca de botón físico negociada. |
+| Harness C++23 contra las cabeceras de Sunshine, Win32 real | Pasó. Decodificación de comandos, idempotencia, sesiones simultáneas, restauración, suscripción y extracción de flecha, texto, mano, espera, ambos redimensionamientos y un cursor personalizado. |
+| Comprobaciones estáticas | Pasó la compilación de sintaxis C de `InputStream.c`, `ControlStream.c` y `FakeCallbacks.c`, la validación de identificadores cliente/servidor, las referencias a fuentes en el target de Xcode, el plist y la aplicación inversa en seco del parche. |
+
+Para volver a ejecutar las pruebas C en Windows con GCC y MinGW, desde la raíz de Moonlight:
+
+```powershell
+gcc -std=c11 -O2 -Wall -Wextra -Werror Tests/mouse_geometry_test.c -o "$env:TEMP/mouse_geometry_test.exe"
+& "$env:TEMP/mouse_geometry_test.exe"
+
+$common = "moonlight-common/moonlight-common-c"
+gcc -std=gnu11 -O2 -flto -fwhole-program -I "$common/src" -I "$common/enet/include" -I "$common/nanors" `
+    Tests/mouse_queue_test.c "$common/src/LinkedBlockingQueue.c" "$common/src/Platform.c" "$common/src/Misc.c" `
+    -o "$env:TEMP/mouse_queue_test.exe" -lws2_32 -lwinmm
+& "$env:TEMP/mouse_queue_test.exe"
+```
+
+La suite de Sunshine incluye las regresiones `CursorCapture.*`. Se ejecutaron las comprobaciones directas descritas arriba. Quedan pendientes el build integral de Sunshine y la ejecución de su binario de tests. El entorno de trabajo no tiene MSYS2 UCRT64 ni Xcode.
+
+## Validación pendiente en el iPad
+
+Usa un monitor virtual de Windows 11 y un stream de **2752 × 2064**, y activa **Input Diagnostics**. Si repites en un sistema con dos monitores, selecciona el monitor a transmitir en Sunshine. Cada sesión mapea la salida capturada y Sunshine aplica su origen en el escritorio virtual.
+
+| Escenario | Qué verificar |
+| --- | --- |
+| Magic Keyboard, mouse Bluetooth y USB | Movimientos rápidos y lentos, esquinas, velocidad ajustada desde iPadOS y diferencia frente a Legacy. Compara el cursor con la posición lógica en Windows sin aplicar de nuevo DPI de Windows ni escala Retina. |
+| Clics, arrastre y rueda | Botones izquierdo, derecho, central y laterales, doble clic, selección, arrastre hacia barras y liberación fuera del vídeo, desplazamiento vertical y horizontal, gestos de trackpad, toque y Apple Pencil. iPadOS debe entregar el evento para que Moonlight pueda reenviarlo. |
+| Ventana y ciclo de vida | Retrato, paisaje, Stage Manager, zoom y desplazamiento en modo de toque absoluto, desconexión y reconexión del dispositivo, pérdida de foco y cambios de modo durante el streaming. |
+| DXGI, WGC y cursor de Windows | Ausencia de doble cursor, restauración al cambiar de modo o cortar la red, formas de apps y cursores personalizados. Las animaciones de Windows se representan con un fotograma fijo y pueden cambiar si cambia su handle. |
+| Vídeo y red | Repite a 30, 60 y 120 FPS y con retardos de 20, 50, 100 y 200 ms. Durante congestión o vídeo congelado, compara la reacción inmediata del cursor nativo con el tiempo de respuesta de Windows. |
+
+Las cifras de la prueba de geometría corresponden al espacio de referencia del protocolo. La coincidencia con píxeles de un monitor real, la cadencia efectiva de ProMotion y la latencia percibida quedan por medir en el iPad.
+
+## Archivos modificados
+
+| Checkout | Archivos |
+| --- | --- |
+| Moonlight iOS | `Limelight/Input/{ControllerSupport.h,ControllerSupport.m,StreamView.h,StreamView.m,MouseGeometry.h,MouseInputSettings.h,MouseInputSettings.m,RemoteCursorCapture.h}` |
+| Moonlight iOS | `Limelight/Stream/{Connection.m,ConnectionCallbacks.h,StreamManager.h,StreamManager.m,VideoDecoderRenderer.h,VideoDecoderRenderer.m}` |
+| Moonlight iOS | `Limelight/ViewControllers/{SettingsViewController.m,StreamFrameViewController.m,MouseSettingsViewController.h,MouseSettingsViewController.m}`, `Moonlight.xcodeproj/project.pbxproj` |
+| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `docs/mouse-input.md` |
+| moonlight-common-c | Revisión base `421bd74e`. Parche opcional sobre `src/{ControlStream.c,Limelight.h}`. |
+| Sunshine | `src/{cursor_capture.h,input.cpp,rtsp.cpp,stream.cpp}`, `src/platform/windows/{cursor_shape.h,display_base.cpp}`, `tests/unit/test_cursor_capture.cpp` |

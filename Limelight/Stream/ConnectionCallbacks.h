@@ -22,4 +22,8 @@
 - (void) setControllerLed:(uint16_t)controllerNumber r:(uint8_t)r g:(uint8_t)g b:(uint8_t)b;
 - (void) videoContentShown;
 
+@optional
+- (void)remoteCursorShape:(NSData*)pixels width:(uint8_t)width height:(uint8_t)height
+                     hotX:(uint8_t)hotX hotY:(uint8_t)hotY;
+
 @end

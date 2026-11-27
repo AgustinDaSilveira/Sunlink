@@ -9,6 +9,7 @@
 #import "SettingsViewController.h"
 #import "TemporarySettings.h"
 #import "DataManager.h"
+#import "MouseSettingsViewController.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 #import <AVFoundation/AVFoundation.h>
@@ -16,6 +17,7 @@
 @implementation SettingsViewController {
     NSInteger _bitrate;
     NSInteger _lastSelectedResolutionIndex;
+    UIButton *_mouseSettingsButton;
 }
 
 @dynamic overrideUserInterfaceStyle;
@@ -89,6 +91,11 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
         if (currentViewY > highestViewY) {
             highestViewY = currentViewY;
         }
+    }
+
+    _mouseSettingsButton.frame = CGRectMake(16, highestViewY + 12, MAX(0, self.scrollView.bounds.size.width - 32), 44);
+    if (_mouseSettingsButton) {
+        highestViewY = CGRectGetMaxY(_mouseSettingsButton.frame);
     }
     
     // Add a bit of padding so the view doesn't end right at the button of the display
@@ -263,6 +270,18 @@ BOOL isCustomResolution(CGSize res) {
     [self.bitrateSlider addTarget:self action:@selector(bitrateSliderMoved) forControlEvents:UIControlEventValueChanged];
     [self updateBitrateText];
     [self updateResolutionDisplayViewText];
+    if (@available(iOS 14.0, *)) {
+        _mouseSettingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_mouseSettingsButton setTitle:@"Mouse Input Mode" forState:UIControlStateNormal];
+        _mouseSettingsButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        [_mouseSettingsButton addTarget:self action:@selector(openMouseInputSettings) forControlEvents:UIControlEventTouchUpInside];
+        [self.scrollView addSubview:_mouseSettingsButton];
+    }
+}
+
+- (void)openMouseInputSettings {
+    [self presentViewController:[MouseSettingsViewController navigationControllerWithDone:nil apply:nil]
+                       animated:YES completion:nil];
 }
 
 - (void) touchModeChanged {

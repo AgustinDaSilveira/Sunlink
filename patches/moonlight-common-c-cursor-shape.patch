@@ -1,0 +1,68 @@
+diff --git a/src/ControlStream.c b/src/ControlStream.c
+index 2dfb898..96da23d 100644
+--- a/src/ControlStream.c
++++ b/src/ControlStream.c
+@@ -139,6 +139,8 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
+ #define IDX_RUMBLE_TRIGGER_DATA 9
+ #define IDX_SET_MOTION_EVENT 10
+ #define IDX_SET_RGB_LED 11
++#define CURSOR_SHAPE_PACKET_TYPE 0x5510
++#define MAX_CURSOR_SHAPE_SIDE 64
+ #define IDX_DS_ADAPTIVE_TRIGGERS 12
+
+ #define CONTROL_STREAM_TIMEOUT_SEC 10
+@@ -1291,7 +1293,21 @@ static void controlReceiveThreadFunc(void* context) {
+             }
+
+             // Process client callbacks in a separate thread
+-            if (needsAsyncCallback(ctlHdr->type)) {
++            if (ctlHdr->type == CURSOR_SHAPE_PACKET_TYPE && encryptedControlStream &&
++                    (SunshineFeatureFlags & LI_FF_CURSOR_SHAPE) && ListenerCallbacks.cursorShape != NULL) {
++                if (packetLength >= (int)sizeof(*ctlHdr) + 4) {
++                    const uint8_t* shape = (const uint8_t*)(ctlHdr + 1);
++                    const unsigned width = shape[0], height = shape[1];
++                    const unsigned hotX = shape[2], hotY = shape[3];
++                    const bool empty = width == 0 && height == 0 && hotX == 0 && hotY == 0;
++                    if ((empty || (width <= MAX_CURSOR_SHAPE_SIDE && height <= MAX_CURSOR_SHAPE_SIDE &&
++                                   hotX < width && hotY < height)) &&
++                            packetLength == (int)(sizeof(*ctlHdr) + 4 + width * height * 4)) {
++                        ListenerCallbacks.cursorShape(width, height, hotX, hotY, shape + 4);
++                    }
++                }
++            }
++            else if (needsAsyncCallback(ctlHdr->type)) {
+                 queueAsyncCallback(ctlHdr, packetLength);
+             }
+             else if (ctlHdr->type == packetTypes[IDX_TERMINATION]) {
+diff --git a/src/Limelight.h b/src/Limelight.h
+index 22bee46..8004e23 100644
+--- a/src/Limelight.h
++++ b/src/Limelight.h
+@@ -483,6 +483,11 @@ typedef void(*ConnListenerSetAdaptiveTriggers)(uint16_t controllerNumber, uint8_
+ // This callback is invoked to set a controller's RGB LED (if present).
+ typedef void(*ConnListenerSetControllerLED)(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t b);
+
++// Cursor bitmap callbacks run on the control receive thread. Copy the premultiplied
++// BGRA pixels before returning. Width and height of zero select the local fallback.
++typedef void(*ConnListenerCursorShape)(uint8_t width, uint8_t height, uint8_t hotX, uint8_t hotY,
++                                       const uint8_t* bgra);
++
+ typedef struct _CONNECTION_LISTENER_CALLBACKS {
+     ConnListenerStageStarting stageStarting;
+     ConnListenerStageComplete stageComplete;
+@@ -497,6 +502,7 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
+     ConnListenerSetMotionEventState setMotionEventState;
+     ConnListenerSetControllerLED setControllerLED;
+     ConnListenerSetAdaptiveTriggers setAdaptiveTriggers;
++    ConnListenerCursorShape cursorShape;
+ } CONNECTION_LISTENER_CALLBACKS, *PCONNECTION_LISTENER_CALLBACKS;
+
+ // Use this function to zero the connection callbacks when allocated on the stack or heap
+@@ -1016,6 +1022,7 @@ void LiRequestIdrFrame(void);
+ // This function returns any extended feature flags supported by the host.
+ #define LI_FF_PEN_TOUCH_EVENTS        0x01 // LiSendTouchEvent()/LiSendPenEvent() supported
+ #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
++#define LI_FF_CURSOR_SHAPE            0x20000 // Optional Windows capture cursor bitmaps
+ uint32_t LiGetHostFeatureFlags(void);
+
+ #ifdef __cplusplus

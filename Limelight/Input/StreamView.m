@@ -14,6 +14,10 @@
 #import "RelativeTouchHandler.h"
 #import "AbsoluteTouchHandler.h"
 #import "KeyboardInputField.h"
+#include "MouseGeometry.h"
+#if !TARGET_OS_TV
+#include "RemoteCursorCapture.h"
+#endif
 
 static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
@@ -24,13 +28,39 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     BOOL isInputingText;
     NSMutableSet* keysDown;
     
-    float streamAspectRatio;
+    int streamWidth;
+    int streamHeight;
+    CALayer *videoDisplayLayer;
     
     // iOS 13.4 mouse support
     NSInteger lastMouseButtonMask;
     float lastMouseX;
     float lastMouseY;
     CGPoint lastScrollTranslation;
+#if !TARGET_OS_TV
+    MouseInputSettings *mouseSettings;
+    BOOL mouseInputActive;
+    BOOL hasPointerLocation;
+    CGPoint pointerLocation;
+    CGPoint pointerWindowLocation;
+    BOOL hasSentPosition;
+    short lastSentX;
+    short lastSentY;
+    double scrollRemainderX;
+    double scrollRemainderY;
+    NSInteger desktopButtons;
+    NSInteger x1Buttons;
+    UIPointerInteraction *mousePointerInteraction;
+    UIHoverGestureRecognizer *mouseHoverRecognizer;
+    CAShapeLayer *localCursorLayer;
+    CALayer *remoteCursorLayer;
+    CGSize remoteCursorSize;
+    UILabel *mouseDiagnosticsLabel;
+    NSMutableDictionary<NSNumber*, UIKey*> *hardwareKeysDown;
+    CFTimeInterval diagnosticsStart;
+    NSUInteger diagnosticsSamples;
+    double diagnosticsHz;
+#endif
     
     // Citrix X1 mouse support
     X1Mouse* x1mouse;
@@ -50,7 +80,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
      interactionDelegate:(id<UserInteractionDelegate>)interactionDelegate
                   config:(StreamConfiguration*)streamConfig {
     self->interactionDelegate = interactionDelegate;
-    self->streamAspectRatio = (float)streamConfig.width / (float)streamConfig.height;
+    streamWidth = streamConfig.width;
+    streamHeight = streamConfig.height;
     
     TemporarySettings* settings = [[[DataManager alloc] init] getSettings];
     
@@ -66,6 +97,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     // tvOS requires RelativeTouchHandler to manage Apple Remote input
     self->touchHandler = [[RelativeTouchHandler alloc] initWithView:self];
 #else
+    hardwareKeysDown = [NSMutableDictionary dictionary];
     // iOS uses RelativeTouchHandler or AbsoluteTouchHandler depending on user preference
     if (settings.absoluteTouchMode) {
         self->touchHandler = [[AbsoluteTouchHandler alloc] initWithView:self];
@@ -93,7 +125,15 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     // mice correctly, but UIKit does. We will register for both and ignore UIKit
     // events if a GCMouse is connected.
     if (@available(iOS 13.4, *)) {
-        [self addInteraction:[[UIPointerInteraction alloc] initWithDelegate:self]];
+        mousePointerInteraction = [[UIPointerInteraction alloc] initWithDelegate:self];
+        [self addInteraction:mousePointerInteraction];
+
+        mouseHoverRecognizer = [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(mouseHoverChanged:)];
+        mouseHoverRecognizer.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
+        mouseHoverRecognizer.cancelsTouchesInView = NO;
+        mouseHoverRecognizer.delegate = self;
+        mouseHoverRecognizer.enabled = NO;
+        [self addGestureRecognizer:mouseHoverRecognizer];
         
         UIPanGestureRecognizer *discreteMouseWheelRecognizer = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(mouseWheelMovedDiscrete:)];
         discreteMouseWheelRecognizer.maximumNumberOfTouches = 0;
@@ -107,6 +147,11 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         continuousMouseWheelRecognizer.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
         [self addGestureRecognizer:continuousMouseWheelRecognizer];
     }
+
+    __weak StreamView *weakSelf = self;
+    controllerSupport.mouseMotionReported = ^(short x, short y) {
+        [weakSelf recordRelativeMouseX:x y:y];
+    };
     
 #if defined(__IPHONE_16_1) || defined(__TVOS_16_1)
     if (@available(iOS 16.1, *)) {
@@ -176,12 +221,45 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
 }
 
-- (CGSize) getVideoAreaSize {
-    if (self.bounds.size.width > self.bounds.size.height * streamAspectRatio) {
-        return CGSizeMake(self.bounds.size.height * streamAspectRatio, self.bounds.size.height);
+- (CGRect)videoContentRect {
+    CGRect bounds = self.bounds;
+    MouseVideoRect video = MouseAspectFit((MouseVideoRect){bounds.origin.x, bounds.origin.y,
+                                                           bounds.size.width, bounds.size.height},
+                                         streamHeight > 0 ? (double)streamWidth / streamHeight : 0);
+    return CGRectMake(video.x, video.y, video.width, video.height);
+}
+
+- (CGSize)getVideoAreaSize {
+    return [self videoContentRect].size;
+}
+
+- (void)installVideoDisplayLayer:(CALayer*)layer {
+    layer.frame = [self videoContentRect];
+    if (videoDisplayLayer) {
+        [self.layer replaceSublayer:videoDisplayLayer with:layer];
     } else {
-        return CGSizeMake(self.bounds.size.width, self.bounds.size.width / streamAspectRatio);
+        [self.layer insertSublayer:layer atIndex:0];
     }
+    videoDisplayLayer = layer;
+}
+
+- (void)setStreamVideoWidth:(int)width height:(int)height {
+    if (width > 1 && height > 1 && (width != streamWidth || height != streamHeight)) {
+        streamWidth = width;
+        streamHeight = height;
+        [self setNeedsLayout];
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    videoDisplayLayer.frame = [self videoContentRect];
+    [CATransaction commit];
+#if !TARGET_OS_TV
+    [self updatePointerForVideoGeometry];
+#endif
 }
 
 - (CGPoint) adjustCoordinatesForVideoArea:(CGPoint)point {
@@ -220,6 +298,352 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 #if !TARGET_OS_TV
+static MouseVideoRect MouseRectFromCGRect(CGRect rect) {
+    return (MouseVideoRect){rect.origin.x, rect.origin.y, rect.size.width, rect.size.height};
+}
+
+static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
+    // UIKit numbers secondary as 2 and middle as 3. GameStream reverses those.
+    int number = button == BUTTON_RIGHT ? 2 : button == BUTTON_MIDDLE ? 3 : button;
+    return UIEventButtonMaskForButtonNumber(number);
+}
+
+- (CGRect)visibleVideoRect {
+    CGRect rect = [self videoContentRect];
+    for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
+        if (ancestor.clipsToBounds || ancestor == self.window) {
+            rect = CGRectIntersection(rect, [self convertRect:ancestor.bounds fromView:ancestor]);
+        }
+    }
+    return CGRectIsNull(rect) ? CGRectZero : rect;
+}
+
+- (BOOL)sendDesktopPosition:(CGPoint)point allowOutside:(BOOL)allowOutside {
+    short x, y;
+    BOOL valid = MouseMapPosition(MouseRectFromCGRect([self videoContentRect]),
+                                  MouseRectFromCGRect([self visibleVideoRect]), point.x, point.y,
+                                  streamWidth, streamHeight, allowOutside, &x, &y);
+    if (!valid || LiSendMousePositionEvent(x, y, (short)streamWidth, (short)streamHeight) != 0) {
+        return NO;
+    }
+    hasSentPosition = YES;
+    lastSentX = x;
+    lastSentY = y;
+    return YES;
+}
+
+- (void)updatePointerForVideoGeometry {
+    if (hasPointerLocation && self.window && mouseInputActive && mouseSettings.mode == MouseInputModeNativeDesktop) {
+        pointerLocation = [self convertPoint:pointerWindowLocation fromView:self.window];
+        [self sendDesktopPosition:pointerLocation allowOutside:desktopButtons != 0];
+        if (@available(iOS 13.4, *)) {
+            [mousePointerInteraction invalidate];
+        }
+    }
+    [self updateCursorPresentation];
+    [self updateMouseDiagnostics];
+}
+
+- (void)applyMouseSettings:(MouseInputSettings*)settings {
+    if (mouseSettings.mode != settings.mode) {
+        [self resetPointerInput];
+    }
+    mouseSettings = settings;
+    if (@available(iOS 13.4, *)) {
+        mouseHoverRecognizer.enabled = mouseInputActive && settings.mode == MouseInputModeNativeDesktop;
+        [mousePointerInteraction invalidate];
+    }
+
+    if (settings.localCursor && settings.appearance != MouseCursorAppearanceNative) {
+        if (!localCursorLayer) {
+            localCursorLayer = [CAShapeLayer layer];
+            localCursorLayer.zPosition = 100;
+            [self.layer addSublayer:localCursorLayer];
+        }
+        BOOL windowsArrow = settings.appearance == MouseCursorAppearanceWindows;
+        MouseCursorShape shape = windowsArrow ? MouseCursorShapeArrow : settings.cursorShape;
+        UIBezierPath *path;
+        if (shape == MouseCursorShapeDot) {
+            path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(-0.22, -0.22, 0.44, 0.44)];
+        } else if (shape == MouseCursorShapeCrosshair) {
+            path = [UIBezierPath bezierPathWithRect:CGRectMake(-0.47, -0.045, 0.94, 0.09)];
+            [path appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(-0.045, -0.47, 0.09, 0.94)]];
+        } else {
+            path = [UIBezierPath bezierPath];
+            [path moveToPoint:CGPointZero];
+            [path addLineToPoint:CGPointMake(0.66, 0.64)];
+            [path addLineToPoint:CGPointMake(0.40, 0.64)];
+            [path addLineToPoint:CGPointMake(0.54, 0.92)];
+            [path addLineToPoint:CGPointMake(0.40, 0.99)];
+            [path addLineToPoint:CGPointMake(0.27, 0.71)];
+            [path addLineToPoint:CGPointMake(0.09, 0.91)];
+            [path closePath];
+        }
+        NSArray<UIColor*> *colors = @[UIColor.whiteColor, UIColor.yellowColor, UIColor.cyanColor, UIColor.magentaColor];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        localCursorLayer.path = path.CGPath;
+        localCursorLayer.fillColor = colors[windowsArrow ? 0 : settings.cursorColor].CGColor;
+        localCursorLayer.strokeColor = UIColor.blackColor.CGColor;
+        localCursorLayer.lineWidth = 0.05;
+        localCursorLayer.lineJoin = kCALineJoinRound;
+        [CATransaction commit];
+    }
+    [self updateCursorPresentation];
+    [self updateMouseDiagnostics];
+}
+
+- (void)setMouseInputActive:(BOOL)active {
+    if (active == mouseInputActive) {
+        return;
+    }
+    if (!active) {
+        [self resetPointerInput];
+        if (@available(iOS 13.4, *)) {
+            for (UIKey *key in hardwareKeysDown.allValues) {
+                [KeyboardSupport sendKeyEvent:key down:NO];
+            }
+            [hardwareKeysDown removeAllObjects];
+        }
+    }
+    mouseInputActive = active;
+    if (@available(iOS 13.4, *)) {
+        mouseHoverRecognizer.enabled = active && mouseSettings.mode == MouseInputModeNativeDesktop;
+        [mousePointerInteraction invalidate];
+    }
+    [self updateMouseDiagnostics];
+}
+
+- (void)resetPointerInput {
+    if (@available(iOS 13.4, *)) {
+        for (int button = BUTTON_LEFT; button <= BUTTON_X2; button++) {
+            if (desktopButtons & MouseFlagForButton(button)) {
+                MLSendDesktopMouseButton(BUTTON_ACTION_RELEASE, button);
+            } else if ((lastMouseButtonMask & MouseFlagForButton(button)) || (x1Buttons & (1u << button))) {
+                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+            }
+        }
+    }
+    desktopButtons = lastMouseButtonMask = x1Buttons = 0;
+    lastMouseX = lastMouseY = 0;
+    accumulatedMouseDeltaX = accumulatedMouseDeltaY = 0;
+    lastScrollTranslation = CGPointZero;
+    scrollRemainderX = scrollRemainderY = 0;
+    hasPointerLocation = hasSentPosition = NO;
+    diagnosticsStart = diagnosticsHz = 0;
+    diagnosticsSamples = 0;
+    [self updateCursorPresentation];
+    [self updateMouseDiagnostics];
+}
+
+- (void)updateCursorPresentation {
+    if (!localCursorLayer) {
+        return;
+    }
+    BOOL visible = mouseInputActive && mouseSettings.mode == MouseInputModeNativeDesktop &&
+                   mouseSettings.localCursor && mouseSettings.appearance != MouseCursorAppearanceNative &&
+                   hasPointerLocation && CGRectContainsPoint([self visibleVideoRect], pointerLocation);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    BOOL useRemoteShape = mouseSettings.appearance == MouseCursorAppearanceWindows && remoteCursorLayer.contents != nil;
+    localCursorLayer.hidden = !visible || useRemoteShape;
+    remoteCursorLayer.hidden = !visible || !useRemoteShape;
+    if (visible) {
+        CGFloat zoom = [self convertRect:CGRectMake(0, 0, 1, 1) toView:self.window].size.width;
+        CGFloat size = mouseSettings.cursorSize / MAX(zoom, 0.01);
+        localCursorLayer.contentsScale = self.window.screen.scale * zoom;
+        localCursorLayer.position = pointerLocation;
+        localCursorLayer.transform = CATransform3DMakeScale(size, size, 1);
+        if (useRemoteShape) {
+            CGFloat scale = size / MAX(remoteCursorSize.width, remoteCursorSize.height);
+            remoteCursorLayer.bounds = CGRectMake(0, 0, remoteCursorSize.width * scale, remoteCursorSize.height * scale);
+            remoteCursorLayer.position = pointerLocation;
+        }
+    }
+    [CATransaction commit];
+}
+
+- (void)setRemoteCursorPixels:(NSData*)pixels width:(uint8_t)width height:(uint8_t)height
+                        hotX:(uint8_t)hotX hotY:(uint8_t)hotY {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (width > 0 && height > 0 && pixels.length == (NSUInteger)width * height * 4) {
+        CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+        CGImageRef image = colors && provider ? CGImageCreate(width, height, 8, 32, width * 4, colors,
+            kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+            provider, NULL, NO, kCGRenderingIntentDefault) : NULL;
+        if (!remoteCursorLayer) {
+            remoteCursorLayer = [CALayer layer];
+            remoteCursorLayer.zPosition = 100;
+            [self.layer addSublayer:remoteCursorLayer];
+        }
+        remoteCursorSize = CGSizeMake(width, height);
+        remoteCursorLayer.anchorPoint = CGPointMake((CGFloat)hotX / width, (CGFloat)hotY / height);
+        remoteCursorLayer.contents = (__bridge id)image;
+        if (image) {
+            CGImageRelease(image);
+        }
+        if (provider) {
+            CGDataProviderRelease(provider);
+        }
+        if (colors) {
+            CGColorSpaceRelease(colors);
+        }
+    } else {
+        remoteCursorLayer.contents = nil;
+    }
+    [CATransaction commit];
+    [self updateCursorPresentation];
+}
+
+- (void)recordMouseSample {
+    if (!mouseSettings.diagnostics) {
+        return;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!diagnosticsStart || now - diagnosticsStart > 2.0) {
+        diagnosticsStart = now;
+        diagnosticsSamples = 0;
+        diagnosticsHz = 0;
+        [self updateMouseDiagnostics];
+    } else if (now - diagnosticsStart >= 0.25) {
+        diagnosticsHz = ++diagnosticsSamples / (now - diagnosticsStart);
+        diagnosticsStart = now;
+        diagnosticsSamples = 0;
+        [self updateMouseDiagnostics];
+    } else {
+        diagnosticsSamples++;
+    }
+}
+
+- (void)recordRelativeMouseX:(short)x y:(short)y {
+    hasSentPosition = YES;
+    lastSentX = x;
+    lastSentY = y;
+    [self recordMouseSample];
+}
+
+- (void)updateMouseDiagnostics {
+    mouseDiagnosticsLabel.hidden = !mouseSettings.diagnostics;
+    if (!mouseSettings.diagnostics || !self.window) {
+        return;
+    }
+    if (!mouseDiagnosticsLabel) {
+        mouseDiagnosticsLabel = [[UILabel alloc] init];
+        mouseDiagnosticsLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
+        mouseDiagnosticsLabel.textColor = UIColor.whiteColor;
+        mouseDiagnosticsLabel.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.72];
+        mouseDiagnosticsLabel.numberOfLines = 0;
+        mouseDiagnosticsLabel.layer.zPosition = 101;
+        [self addSubview:mouseDiagnosticsLabel];
+    }
+    CGRect video = [self videoContentRect];
+    CGRect visible = [self visibleVideoRect];
+    UIScreen *screen = self.window.screen;
+    NSString *locked = @"n/a";
+    if (@available(iOS 14.0, *)) {
+        if (self.window.windowScene.pointerLockState) {
+            locked = self.window.windowScene.pointerLockState.locked ? @"yes" : @"no";
+        }
+    }
+    NSString *local = hasPointerLocation ? [NSString stringWithFormat:@"%.2f, %.2f pt", pointerLocation.x, pointerLocation.y] : @"—";
+    NSString *remote = hasSentPosition ? [NSString stringWithFormat:@"%d, %d", lastSentX, lastSentY] : @"—";
+    NSString *kind = mouseSettings.mode == MouseInputModeNativeDesktop ? @"Absolute" : @"Relative Δ";
+    mouseDiagnosticsLabel.text = [NSString stringWithFormat:
+        @"%@ · Pointer locked %@\nLocal %@ · %@ %@ · last %.0f events/s\n"
+         "Screen %.0f×%.0f pt / %.0f×%.0f px · Stream %d×%d px\n"
+         "Video %.1f, %.1f / %.1f×%.1f pt · Visible %.1f, %.1f / %.1f×%.1f pt\n"
+         "Remote cursor %@",
+        [MouseInputSettings nameForMode:mouseSettings.mode], locked, local, kind, remote, diagnosticsHz,
+        screen.bounds.size.width, screen.bounds.size.height, screen.nativeBounds.size.width, screen.nativeBounds.size.height,
+        streamWidth, streamHeight, video.origin.x, video.origin.y, video.size.width, video.size.height,
+        visible.origin.x, visible.origin.y, visible.size.width, visible.size.height,
+        self.remoteCursorStatus ?: @"unverified"];
+    // Keep the overlay readable and stationary in the visible stream when it is zoomed.
+    CGFloat zoom = [self convertRect:CGRectMake(0, 0, 1, 1) toView:self.window].size.width;
+    mouseDiagnosticsLabel.transform = CGAffineTransformIdentity;
+    CGSize size = [mouseDiagnosticsLabel sizeThatFits:CGSizeMake(MAX(1, visible.size.width * zoom - 16), CGFLOAT_MAX)];
+    mouseDiagnosticsLabel.bounds = CGRectMake(0, 0, size.width + 8, size.height + 4);
+    zoom = MAX(zoom, 0.01);
+    mouseDiagnosticsLabel.transform = CGAffineTransformMakeScale(1 / zoom, 1 / zoom);
+    mouseDiagnosticsLabel.center = CGPointMake(CGRectGetMinX(visible) + (size.width / 2 + 12) / zoom,
+                                               CGRectGetMinY(visible) + (size.height / 2 + 12) / zoom);
+}
+
+- (void)mouseHoverChanged:(UIHoverGestureRecognizer*)gesture API_AVAILABLE(ios(13.4)) {
+    if (!mouseInputActive || mouseSettings.mode != MouseInputModeNativeDesktop) {
+        return;
+    }
+    if (desktopButtons) {
+        // UIKit touch delivery owns the drag until the final button is released.
+        return;
+    }
+    hasPointerLocation = gesture.state == UIGestureRecognizerStateBegan ||
+                         gesture.state == UIGestureRecognizerStateChanged;
+    if (hasPointerLocation) {
+        pointerLocation = [gesture locationInView:self];
+        pointerWindowLocation = [self convertPoint:pointerLocation toView:self.window];
+        [self sendDesktopPosition:pointerLocation allowOutside:NO];
+        [self recordMouseSample];
+    }
+    [self updateCursorPresentation];
+}
+
+- (void)handleDesktopPointerTouch:(UITouch*)touch withEvent:(UIEvent*)event API_AVAILABLE(ios(13.4)) {
+    if (!mouseInputActive) {
+        return;
+    }
+    if (touch.phase == UITouchPhaseCancelled) {
+        [self resetPointerInput];
+        return;
+    }
+    pointerLocation = [touch locationInView:self];
+    pointerWindowLocation = [self convertPoint:pointerLocation toView:self.window];
+    hasPointerLocation = YES;
+    if (touch.phase == UITouchPhaseMoved) {
+        [self sendDesktopPosition:pointerLocation allowOutside:desktopButtons != 0];
+    } else if (touch.phase == UITouchPhaseBegan || touch.phase == UITouchPhaseEnded) {
+        BOOL down = touch.phase == UITouchPhaseBegan;
+        // On iPadOS 14 and later the ending event identifies the released button.
+        NSUInteger mask = event.buttonMask;
+        NSUInteger changed = down ? (mask & ~desktopButtons) :
+            (desktopButtons & (mask ? mask : NSUIntegerMax));
+        if (changed && (down ? [self sendDesktopPosition:pointerLocation allowOutside:NO] : YES)) {
+            if (!down) {
+                [self sendDesktopPosition:pointerLocation allowOutside:YES];
+            }
+            for (int button = BUTTON_LEFT; button <= BUTTON_X2; button++) {
+                NSUInteger flag = MouseFlagForButton(button);
+                if ((changed & flag) && MLSendDesktopMouseButton(down ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, button) == 0) {
+                    desktopButtons ^= flag;
+                }
+            }
+        }
+    }
+    [self updateCursorPresentation];
+    [self recordMouseSample];
+}
+
+- (NSSet*)touchesWithoutDesktopPointer:(NSSet*)touches event:(UIEvent*)event {
+    if (mouseSettings.mode != MouseInputModeNativeDesktop) {
+        return touches;
+    }
+    if (@available(iOS 13.4, *)) {
+        NSMutableSet *directTouches = nil;
+        for (UITouch *touch in touches) {
+            if (touch.type == UITouchTypeIndirectPointer) {
+                [self handleDesktopPointerTouch:touch withEvent:event];
+                if (!directTouches) {
+                    directTouches = [touches mutableCopy];
+                }
+                [directTouches removeObject:touch];
+            }
+        }
+        return directTouches ?: touches;
+    }
+    return touches;
+}
 
 - (uint16_t)getRotationFromAzimuthAngle:(float)azimuthAngle {
     // iOS reports azimuth of 0 when the stylus is pointing west, but Moonlight expects
@@ -319,6 +743,12 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 #endif
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+#if !TARGET_OS_TV
+    touches = [self touchesWithoutDesktopPointer:touches event:event];
+    if (touches.count == 0) {
+        return;
+    }
+#endif
     if ([self handleMouseButtonEvent:BUTTON_ACTION_PRESS
                           forTouches:touches
                            withEvent:event]) {
@@ -452,6 +882,9 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     if (@available(iOS 13.4, *)) {
         UITouch* touch = [touches anyObject];
         if (touch.type == UITouchTypeIndirectPointer) {
+            if (!mouseInputActive || mouseSettings.mode == MouseInputModeRawGaming) {
+                return YES;
+            }
             if (@available(iOS 14.0, *)) {
                 if ([GCMouse current] != nil) {
                     // We'll handle this with GCMouse. Do nothing here.
@@ -478,22 +911,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             UIEventButtonMask changedButtons = lastMouseButtonMask ^ normalizedButtonMask;
                         
             for (int i = BUTTON_LEFT; i <= BUTTON_X2; i++) {
-                UIEventButtonMask buttonFlag;
-                
-                switch (i) {
-                    // Right and Middle are reversed from what iOS uses
-                    case BUTTON_RIGHT:
-                        buttonFlag = UIEventButtonMaskForButtonNumber(2);
-                        break;
-                    case BUTTON_MIDDLE:
-                        buttonFlag = UIEventButtonMaskForButtonNumber(3);
-                        break;
-                        
-                    default:
-                        buttonFlag = UIEventButtonMaskForButtonNumber(i);
-                        break;
-                }
-                
+                UIEventButtonMask buttonFlag = MouseFlagForButton(i);
                 if (changedButtons & buttonFlag) {
                     LiSendMouseButtonEvent(buttonAction, i);
                 }
@@ -510,6 +928,10 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
 #if !TARGET_OS_TV
+    touches = [self touchesWithoutDesktopPointer:touches event:event];
+    if (touches.count == 0) {
+        return;
+    }
     if (@available(iOS 13.4, *)) {
         for (UITouch* touch in touches) {
             if (touch.type == UITouchTypePencil) {
@@ -521,6 +943,9 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         
         UITouch *touch = [touches anyObject];
         if (touch.type == UITouchTypeIndirectPointer) {
+            if (!mouseInputActive || mouseSettings.mode == MouseInputModeRawGaming) {
+                return;
+            }
             if (@available(iOS 14.0, *)) {
                 if ([GCMouse current] != nil) {
                     // We'll handle this with GCMouse. Do nothing here.
@@ -557,6 +982,11 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             if ([KeyboardSupport sendKeyEventForPress:press down:YES]) {
                 // This will prevent the legacy UITextField from receiving the event
                 handled = YES;
+#if !TARGET_OS_TV
+                if (press.key) {
+                    hardwareKeysDown[@(press.key.keyCode)] = press.key;
+                }
+#endif
             }
         }
     }
@@ -576,6 +1006,11 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             if ([KeyboardSupport sendKeyEventForPress:press down:NO]) {
                 // This will prevent the legacy UITextField from receiving the event
                 handled = YES;
+#if !TARGET_OS_TV
+                if (press.key) {
+                    [hardwareKeysDown removeObjectForKey:@(press.key.keyCode)];
+                }
+#endif
             }
         }
     }
@@ -585,7 +1020,27 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
 }
 
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+#if !TARGET_OS_TV
+    if (@available(iOS 13.4, *)) {
+        for (UIPress *press in presses) {
+            if (press.key && hardwareKeysDown[@(press.key.keyCode)]) {
+                [KeyboardSupport sendKeyEvent:press.key down:NO];
+                [hardwareKeysDown removeObjectForKey:@(press.key.keyCode)];
+            }
+        }
+    }
+#endif
+    [super pressesCancelled:presses withEvent:event];
+}
+
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+#if !TARGET_OS_TV
+    touches = [self touchesWithoutDesktopPointer:touches event:event];
+    if (touches.count == 0) {
+        return;
+    }
+#endif
     if ([self handleMouseButtonEvent:BUTTON_ACTION_RELEASE
                           forTouches:touches
                            withEvent:event]) {
@@ -615,10 +1070,13 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+#if !TARGET_OS_TV
+    touches = [self touchesWithoutDesktopPointer:touches event:event];
+    if (touches.count == 0 || [self handleMouseButtonEvent:BUTTON_ACTION_RELEASE forTouches:touches withEvent:event]) {
+        return;
+    }
+#endif
     [touchHandler touchesCancelled:touches withEvent:event];
-    [self handleMouseButtonEvent:BUTTON_ACTION_RELEASE
-                      forTouches:touches
-                       withEvent:event];
 #if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         for (UITouch* touch in touches) {
@@ -631,6 +1089,12 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 #if !TARGET_OS_TV
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)otherGesture {
+    // Continuous hover must not prevent trackpad scrolling or zoom gestures.
+    return gesture == mouseHoverRecognizer || otherGesture == mouseHoverRecognizer;
+}
+
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse {
     CGPoint normalizedLocation = [self adjustCoordinatesForVideoArea:location];
     CGSize videoSize = [self getVideoAreaSize];
@@ -657,23 +1121,26 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 - (UIPointerRegion *)pointerInteraction:(UIPointerInteraction *)interaction
                        regionForRequest:(UIPointerRegionRequest *)request
                           defaultRegion:(UIPointerRegion *)defaultRegion API_AVAILABLE(ios(13.4)) {
+    if (!mouseInputActive) {
+        return nil;
+    }
+    if (mouseSettings.mode == MouseInputModeNativeDesktop) {
+        CGRect visible = [self visibleVideoRect];
+        if (CGRectIsEmpty(visible) || !CGRectContainsPoint(visible, request.location) ||
+            (mouseSettings.localCursor && mouseSettings.appearance == MouseCursorAppearanceNative)) {
+            return nil;
+        }
+        return [UIPointerRegion regionWithRect:visible identifier:nil];
+    }
+    if (mouseSettings.mode == MouseInputModeRawGaming) {
+        return nil; // UIKit hides the pointer when the system grants pointer lock.
+    }
     if (@available(iOS 14.0, *)) {
         if ([GCMouse current] != nil) {
             // We'll handle this with GCMouse. Do nothing here.
             return nil;
         }
     }
-    
-    // This logic mimics what iOS does with AVLayerVideoGravityResizeAspect
-    CGSize videoSize;
-    CGPoint videoOrigin;
-    if (self.bounds.size.width > self.bounds.size.height * streamAspectRatio) {
-        videoSize = CGSizeMake(self.bounds.size.height * streamAspectRatio, self.bounds.size.height);
-    } else {
-        videoSize = CGSizeMake(self.bounds.size.width, self.bounds.size.width / streamAspectRatio);
-    }
-    videoOrigin = CGPointMake(self.bounds.size.width / 2 - videoSize.width / 2,
-                              self.bounds.size.height / 2 - videoSize.height / 2);
     
     // Move the cursor on the host if no buttons are pressed.
     // Motion with buttons pressed in handled in touchesMoved:
@@ -682,15 +1149,22 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
     
     // The pointer interaction should cover the video region only
-    return [UIPointerRegion regionWithRect:CGRectMake(videoOrigin.x, videoOrigin.y, videoSize.width, videoSize.height) identifier:nil];
+    return [UIPointerRegion regionWithRect:[self videoContentRect] identifier:nil];
 }
 
 - (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction styleForRegion:(UIPointerRegion *)region  API_AVAILABLE(ios(13.4)) {
-    // Always hide the mouse cursor over our stream view
+    // UIKit only receives a region for Legacy or a desktop cursor override.
     return [UIPointerStyle hiddenPointerStyle];
 }
 
 - (void)mouseWheelMovedContinuous:(UIPanGestureRecognizer *)gesture {
+    if (!mouseInputActive) {
+        return;
+    }
+    if (mouseSettings.mode != MouseInputModeLegacy) {
+        [self handleConfiguredScroll:gesture continuous:YES];
+        return;
+    }
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan:
         case UIGestureRecognizerStateChanged:
@@ -725,6 +1199,13 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)mouseWheelMovedDiscrete:(UIPanGestureRecognizer *)gesture {
+    if (!mouseInputActive) {
+        return;
+    }
+    if (mouseSettings.mode != MouseInputModeLegacy) {
+        [self handleConfiguredScroll:gesture continuous:NO];
+        return;
+    }
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan:
         case UIGestureRecognizerStateChanged:
@@ -757,6 +1238,40 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
     
     lastScrollTranslation = currentScrollTranslation;
+}
+
+- (void)handleConfiguredScroll:(UIPanGestureRecognizer*)gesture continuous:(BOOL)continuous {
+    if (gesture.state != UIGestureRecognizerStateBegan && gesture.state != UIGestureRecognizerStateChanged) {
+        if (continuous) {
+            scrollRemainderX = scrollRemainderY = 0;
+        }
+        return;
+    }
+    CGPoint delta = [gesture translationInView:self];
+    [gesture setTranslation:CGPointZero inView:self];
+    if (mouseSettings.mode == MouseInputModeNativeDesktop &&
+        (!hasPointerLocation || ![self sendDesktopPosition:pointerLocation allowOutside:NO])) {
+        return;
+    }
+
+    double direction = mouseSettings.invertScroll ? -1 : 1;
+    if (continuous && self.bounds.size.width > 0 && self.bounds.size.height > 0) {
+        short y = MouseTakeRelativeDelta(&scrollRemainderY, direction * delta.y * 2400 / self.bounds.size.height);
+        short x = MouseTakeRelativeDelta(&scrollRemainderX, -direction * delta.x * 2400 / self.bounds.size.width);
+        if (y) {
+            LiSendHighResScrollEvent(y);
+        }
+        if (x) {
+            LiSendHighResHScrollEvent(x);
+        }
+    } else if (!continuous) {
+        if (delta.y) {
+            LiSendScrollEvent((delta.y > 0 ? 1 : -1) * direction);
+        }
+        if (delta.x) {
+            LiSendHScrollEvent((delta.x < 0 ? 1 : -1) * direction);
+        }
+    }
 }
 
 #endif
@@ -905,9 +1420,21 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 - (void)connectedStateDidChangeWithIdentifier:(NSUUID * _Nonnull)identifier isConnected:(BOOL)isConnected {
     NSLog(@"Citrix X1 mouse state change: %@ -> %s",
           identifier, isConnected ? "connected" : "disconnected");
+#if !TARGET_OS_TV
+    if (!isConnected) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self resetPointerInput];
+        });
+    }
+#endif
 }
 
 - (void)mouseDidMoveWithIdentifier:(NSUUID * _Nonnull)identifier deltaX:(int16_t)deltaX deltaY:(int16_t)deltaY {
+#if !TARGET_OS_TV
+    if (!mouseInputActive || mouseSettings.mode != MouseInputModeLegacy) {
+        return;
+    }
+#endif
     accumulatedMouseDeltaX += deltaX / X1_MOUSE_SPEED_DIVISOR;
     accumulatedMouseDeltaY += deltaY / X1_MOUSE_SPEED_DIVISOR;
     
@@ -938,14 +1465,39 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)mouseDownWithIdentifier:(NSUUID * _Nonnull)identifier button:(enum X1MouseButton)button {
-    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, [self buttonFromX1ButtonCode:button]);
+    int code = [self buttonFromX1ButtonCode:button];
+    if (code < 0) {
+        return;
+    }
+#if !TARGET_OS_TV
+    if (!mouseInputActive || mouseSettings.mode != MouseInputModeLegacy) {
+        return;
+    }
+    x1Buttons |= 1u << code;
+#endif
+    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, code);
 }
 
 - (void)mouseUpWithIdentifier:(NSUUID * _Nonnull)identifier button:(enum X1MouseButton)button {
-    LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, [self buttonFromX1ButtonCode:button]);
+    int code = [self buttonFromX1ButtonCode:button];
+    if (code < 0) {
+        return;
+    }
+#if !TARGET_OS_TV
+    if (!(x1Buttons & (1u << code))) {
+        return;
+    }
+    x1Buttons &= ~(1u << code);
+#endif
+    LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, code);
 }
 
 - (void)wheelDidScrollWithIdentifier:(NSUUID * _Nonnull)identifier deltaZ:(int8_t)deltaZ {
+#if !TARGET_OS_TV
+    if (!mouseInputActive || mouseSettings.mode != MouseInputModeLegacy) {
+        return;
+    }
+#endif
     LiSendScrollEvent(deltaZ);
 }
 

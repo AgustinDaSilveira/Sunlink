@@ -13,6 +13,9 @@
 
 #import "DataManager.h"
 #include "Limelight.h"
+#if !TARGET_OS_TV
+#include "MouseGeometry.h"
+#endif
 
 @import GameController;
 @import AudioToolbox;
@@ -35,6 +38,14 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     float accumulatedDeltaY;
     float accumulatedScrollX;
     float accumulatedScrollY;
+
+#if !TARGET_OS_TV
+    MouseInputSettings *_mouseSettings;
+    NSMapTable<GCMouse*, NSNumber*> *_mouseButtons;
+    BOOL _mouseInputActive;
+    double _rawRemainderX;
+    double _rawRemainderY;
+#endif
     
     OnScreenControls *_osc;
     Controller *_oscController;
@@ -829,7 +840,77 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     }
 }
 
+#if !TARGET_OS_TV
+-(NSUInteger) pressedMouseButtons {
+    NSUInteger buttons = 0;
+    for (NSNumber *mask in _mouseButtons.objectEnumerator) {
+        buttons |= mask.unsignedIntegerValue;
+    }
+    return buttons;
+}
+
+-(void) releaseMouseButtons:(NSUInteger)buttons {
+    for (int button = BUTTON_LEFT; button <= BUTTON_X2; button++) {
+        if (buttons & (1u << button)) {
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+        }
+    }
+}
+
+-(void) resetMouseInput {
+    [self releaseMouseButtons:[self pressedMouseButtons]];
+    for (GCMouse *mouse in _mouseButtons.keyEnumerator.allObjects) {
+        [_mouseButtons setObject:@0 forKey:mouse];
+    }
+    accumulatedDeltaX = accumulatedDeltaY = 0;
+    _rawRemainderX = _rawRemainderY = 0;
+}
+
+-(void) applyMouseSettings:(MouseInputSettings*)settings {
+    if (_mouseSettings.mode != settings.mode) {
+        [self resetMouseInput];
+    }
+    _mouseSettings = settings;
+}
+
+-(void) setMouseInputActive:(BOOL)active {
+    if (!active) {
+        [self resetMouseInput];
+    }
+    _mouseInputActive = active;
+}
+
+-(void) handleGCButton:(int)button pressed:(BOOL)pressed fromMouse:(GCMouse*)mouse API_AVAILABLE(ios(14.0)) {
+    NSNumber *mask = mouse ? [_mouseButtons objectForKey:mouse] : nil;
+    if (!mask || !_mouseInputActive || _mouseSettings.mode == MouseInputModeNativeDesktop) {
+        return;
+    }
+    NSUInteger oldButtons = [self pressedMouseButtons];
+    NSUInteger flag = 1u << button;
+    NSUInteger newMask = pressed ? (mask.unsignedIntegerValue | flag) : (mask.unsignedIntegerValue & ~flag);
+    [_mouseButtons setObject:@(newMask) forKey:mouse];
+    if ((oldButtons ^ [self pressedMouseButtons]) & flag) {
+        LiSendMouseButtonEvent(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, button);
+    }
+}
+
+-(void) bindMouseButton:(GCControllerButtonInput*)input toButton:(int)button mouse:(GCMouse*)mouse API_AVAILABLE(ios(14.0)) {
+    __weak ControllerSupport *weakSelf = self;
+    __weak GCMouse *weakMouse = mouse;
+    input.pressedChangedHandler = ^(GCControllerButtonInput *input, float value, BOOL pressed) {
+        [weakSelf handleGCButton:button pressed:pressed fromMouse:weakMouse];
+    };
+}
+#endif
+
 -(void) unregisterMouseCallbacks:(GCMouse*)mouse API_AVAILABLE(ios(14.0)) {
+#if !TARGET_OS_TV
+    NSUInteger oldButtons = [self pressedMouseButtons];
+    [_mouseButtons removeObjectForKey:mouse];
+    [self releaseMouseButtons:oldButtons & ~[self pressedMouseButtons]];
+    accumulatedDeltaX = accumulatedDeltaY = 0;
+    _rawRemainderX = _rawRemainderY = 0;
+#endif
     mouse.mouseInput.mouseMovedHandler = nil;
     
     mouse.mouseInput.leftButton.pressedChangedHandler = nil;
@@ -847,6 +928,53 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
 }
 
 -(void) registerMouseCallbacks:(GCMouse*) mouse API_AVAILABLE(ios(14.0)) {
+#if !TARGET_OS_TV
+    mouse.handlerQueue = dispatch_get_main_queue();
+    if (![_mouseButtons objectForKey:mouse]) {
+        [_mouseButtons setObject:@0 forKey:mouse];
+    }
+    __weak ControllerSupport *weakSelf = self;
+    __weak GCMouse *weakMouse = mouse;
+    mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput *input, float deltaX, float deltaY) {
+        ControllerSupport *support = weakSelf;
+        GCMouse *device = weakMouse;
+        if (!support || !device || !support->_mouseInputActive ||
+            ![support->_mouseButtons objectForKey:device] ||
+            support->_mouseSettings.mode == MouseInputModeNativeDesktop) {
+            return;
+        }
+        short x, y;
+        MouseInputSettings *settings = support->_mouseSettings;
+        if (settings.mode == MouseInputModeRawGaming) {
+            double gain = settings.sensitivity * MouseRawGain(deltaX, deltaY, settings.acceleration);
+            x = MouseTakeRelativeDelta(&support->_rawRemainderX, deltaX * gain * settings.horizontalSensitivity);
+            y = MouseTakeRelativeDelta(&support->_rawRemainderY, -deltaY * gain * settings.verticalSensitivity);
+        } else {
+            support->accumulatedDeltaX += deltaX / MOUSE_SPEED_DIVISOR;
+            support->accumulatedDeltaY += -deltaY / MOUSE_SPEED_DIVISOR;
+            x = (short)support->accumulatedDeltaX;
+            y = (short)support->accumulatedDeltaY;
+            support->accumulatedDeltaX -= x;
+            support->accumulatedDeltaY -= y;
+        }
+        if (x || y) {
+            LiSendMouseMoveEvent(x, y);
+        }
+        if (settings.diagnostics && support.mouseMotionReported) {
+            support.mouseMotionReported(x, y);
+        }
+    };
+    [self bindMouseButton:mouse.mouseInput.leftButton toButton:BUTTON_LEFT mouse:mouse];
+    [self bindMouseButton:mouse.mouseInput.middleButton toButton:BUTTON_MIDDLE mouse:mouse];
+    [self bindMouseButton:mouse.mouseInput.rightButton toButton:BUTTON_RIGHT mouse:mouse];
+    NSArray<GCControllerButtonInput*> *auxiliary = mouse.mouseInput.auxiliaryButtons;
+    if (auxiliary.count >= 1) {
+        [self bindMouseButton:auxiliary[0] toButton:BUTTON_X1 mouse:mouse];
+    }
+    if (auxiliary.count >= 2) {
+        [self bindMouseButton:auxiliary[1] toButton:BUTTON_X2 mouse:mouse];
+    }
+#else
     mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput * _Nonnull mouse, float deltaX, float deltaY) {
         self->accumulatedDeltaX += deltaX / MOUSE_SPEED_DIVISOR;
         self->accumulatedDeltaY += -deltaY / MOUSE_SPEED_DIVISOR;
@@ -889,7 +1017,6 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     // between discrete and continuous scroll events and also works around a bug
     // in iPadOS 15 where discrete scroll events are dropped. tvOS only supports
     // GCMouse for mice, so we will have to just use it and hope for the best.
-#if TARGET_OS_TV
     mouse.mouseInput.scroll.xAxis.valueChangedHandler = ^(GCControllerAxisInput * _Nonnull axis, float value) {
         self->accumulatedScrollX += value;
         
@@ -1076,6 +1203,10 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
 -(id) initWithConfig:(StreamConfiguration*)streamConfig delegate:(id<ControllerSupportDelegate>)delegate
 {
     self = [super init];
+#if !TARGET_OS_TV
+    _mouseSettings = [MouseInputSettings load];
+    _mouseButtons = [NSMapTable strongToStrongObjectsMapTable];
+#endif
     
     _controllerStreamLock = [[NSLock alloc] init];
     _controllers = [[NSMutableDictionary alloc] init];
