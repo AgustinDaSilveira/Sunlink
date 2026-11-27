@@ -44,12 +44,12 @@ jobs:
           package="$RUNNER_TEMP/moonlight-package"
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Moonlight.app"
-          ditto -c -k --norsrc --keepParent "$package/Payload" "$RUNNER_TEMP/Moonlight-unsigned.ipa"
-          unzip -tq "$RUNNER_TEMP/Moonlight-unsigned.ipa"
+          ditto -c -k --norsrc --keepParent "$package/Payload" "$RUNNER_TEMP/Sunlink.ipa"
+          unzip -tq "$RUNNER_TEMP/Sunlink.ipa"
 
       - name: Upload the device IPA
         uses: actions/upload-artifact@v7
         with:
-          name: Moonlight-iPadOS
-          path: ${{ runner.temp }}/Moonlight-unsigned.ipa
+          name: Sunlink-iPadOS
+          path: ${{ runner.temp }}/Sunlink.ipa
           if-no-files-found: error
