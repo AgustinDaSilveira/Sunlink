@@ -85,6 +85,7 @@ La firma se hace en Windows. Con una cuenta gratuita, renueva la firma cada siet
 | `Tests/mouse_queue_test.c`, GCC 14 en Windows | Pasó. La cola real conserva posición, pulsación, arrastre, liberación y movimiento posterior aunque el lector todavía no haya drenado la cola. Serialización verificada de los cuatro comandos de cursor y de la marca de botón físico negociada. |
 | Harness C++23 contra las cabeceras de Sunshine, Win32 real | Pasó. Decodificación de comandos, idempotencia, sesiones simultáneas, restauración, suscripción y extracción de flecha, texto, mano, espera, ambos redimensionamientos y un cursor personalizado. |
 | Comprobaciones estáticas | Pasó la compilación de sintaxis C de `InputStream.c`, `ControlStream.c` y `FakeCallbacks.c`, la validación de identificadores cliente/servidor, las referencias a fuentes en el target de Xcode, el plist y la aplicación inversa en seco del parche. |
+| Release para iPad físico en GitHub Actions | Xcode 26.6 compiló la app para `iphoneos` ARM64 con el parche opcional de forma aplicado. |
 
 Para volver a ejecutar las pruebas C en Windows con GCC y MinGW, desde la raíz de Moonlight:
 

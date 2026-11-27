@@ -40,7 +40,7 @@ jobs:
       - name: Package the unsigned IPA
         run: |
           app="$RUNNER_TEMP/moonlight-build/Build/Products/Release-iphoneos/Moonlight.app"
-          lipo -verify_arch arm64 "$app/Moonlight"
+          lipo "$app/Moonlight" -verify_arch arm64
           package="$RUNNER_TEMP/moonlight-package"
           mkdir -p "$package/Payload"
           ditto "$app" "$package/Payload/Moonlight.app"
