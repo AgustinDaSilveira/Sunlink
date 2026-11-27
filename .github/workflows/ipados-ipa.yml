@@ -2,6 +2,9 @@ name: Build iPadOS IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex/moonlight-ipados
 
 permissions:
   contents: read
@@ -21,8 +24,11 @@ jobs:
       - name: Apply the cursor shape patch
         run: git -C moonlight-common/moonlight-common-c apply ../../patches/moonlight-common-c-cursor-shape.patch
 
-      - name: Download the iOS platform
-        run: xcodebuild -downloadPlatform iOS
+      - name: Ensure the iOS SDK is available
+        run: |
+          if ! xcodebuild -version -sdk iphoneos; then
+            xcodebuild -downloadPlatform iOS
+          fi
 
       - name: Build for a physical device
         run: |

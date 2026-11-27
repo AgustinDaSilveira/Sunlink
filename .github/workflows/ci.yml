@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches-ignore:
+      - codex/moonlight-ipados
   pull_request:
     branches:
       - master
