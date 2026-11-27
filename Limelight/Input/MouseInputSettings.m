@@ -17,7 +17,9 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
 + (instancetype)load {
     NSDictionary *values = [NSUserDefaults.standardUserDefaults dictionaryForKey:MouseSettingsKey];
     MouseInputSettings *settings = [[self alloc] init];
-    settings.mode = ReadValue(values, @"mode", MouseInputModeLegacy,
+    MouseInputMode defaultMode = UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad ?
+        MouseInputModeNativeDesktop : MouseInputModeLegacy;
+    settings.mode = ReadValue(values, @"mode", defaultMode,
                               MouseInputModeLegacy, MouseInputModeRawGaming);
     settings.localCursor = ReadValue(values, @"localCursor", YES, 0, 1);
     settings.hideRemoteCursor = ReadValue(values, @"hideRemoteCursor", YES, 0, 1);

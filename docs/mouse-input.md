@@ -2,7 +2,7 @@
 
 ## Uso
 
-Abre **Settings → Mouse Input Mode**. Durante una sesión, desliza desde el borde derecho o usa **⌘⇧M**. Pulsa **Done** para continuar la misma sesión. Las opciones se guardan en el iPad. **Restore Defaults** vuelve a Legacy para conservar el comportamiento de las instalaciones existentes.
+Abre **Settings → Mouse Input Mode**. Durante una sesión, desliza desde el borde derecho o usa **⌘⇧M**. Pulsa **Done** para continuar la misma sesión. En iPad, una instalación nueva o **Restore Defaults** selecciona **Native Desktop Mode**. Sunlink conserva los modos que ya se guardaron.
 
 | Modo | Movimiento y cursor |
 | --- | --- |
@@ -14,7 +14,7 @@ En escritorio, **Native iPadOS Cursor** usa el cursor del sistema. **Windows Cur
 
 ### Sunshine estándar
 
-Selecciona **Native Desktop Mode** y **Native iPadOS Cursor**. Si ves el cursor de Windows en el vídeo, pulsa **Ctrl + Alt + Shift + N** una vez. Si lo ocultaste, vuelve a pulsar el atajo para restaurarlo antes de jugar o terminar. El atajo es un toggle global de Sunshine. El diagnóstico indica que Moonlight desconoce el estado en esta versión. [Atajo de Sunshine](https://github.com/LizardByte/Sunshine/blob/master/docs/getting_started.md)
+Selecciona **Native Desktop Mode** y **Native iPadOS Cursor**. Si ves el cursor de Windows en el vídeo además del puntero del iPad, abre **Mouse Input Mode** dentro de la sesión y tocá **Toggle Windows Cursor** una vez. También podés pulsar **Control + Opción + Mayús + N** en el teclado conectado al iPad. Si lo ocultaste, vuelve a usar el botón o el atajo para restaurarlo antes de jugar o terminar. El atajo es un toggle global de Sunshine. El diagnóstico indica que Sunlink desconoce el estado en esta versión. [Atajo de Sunshine](https://github.com/LizardByte/Sunshine/blob/master/docs/getting_started.md)
 
 ### Sunshine con la extensión
 

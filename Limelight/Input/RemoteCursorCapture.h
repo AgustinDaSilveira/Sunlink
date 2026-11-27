@@ -30,4 +30,25 @@ static inline int MLSendDesktopMouseButton(char action, int button) {
     return LiSendMouseButtonEvent(action, button);
 }
 
+// Stock Sunshine recognizes physical modifier transitions followed by the N key.
+// Call only when the user explicitly requests the toggle.
+static inline int MLToggleStockSunshineCursor(void) {
+    const short keys[] = {(short)0x80A2, (short)0x80A4, (short)0x80A0, (short)0x804E};
+    unsigned pressed = 0;
+    int status = 0;
+    for (; pressed < sizeof(keys) / sizeof(keys[0]); ++pressed) {
+        status = LiSendKeyboardEvent(keys[pressed], KEY_ACTION_DOWN, 0);
+        if (status != 0) {
+            break;
+        }
+    }
+    while (pressed > 0) {
+        int releaseStatus = LiSendKeyboardEvent(keys[--pressed], KEY_ACTION_UP, 0);
+        if (status == 0) {
+            status = releaseStatus;
+        }
+    }
+    return status;
+}
+
 #endif

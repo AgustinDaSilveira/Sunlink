@@ -280,7 +280,7 @@ BOOL isCustomResolution(CGSize res) {
 }
 
 - (void)openMouseInputSettings {
-    [self presentViewController:[MouseSettingsViewController navigationControllerWithDone:nil apply:nil]
+    [self presentViewController:[MouseSettingsViewController navigationControllerWithHostCursorControl:nil done:nil apply:nil toggleStockCursor:nil]
                        animated:YES completion:nil];
 }
 

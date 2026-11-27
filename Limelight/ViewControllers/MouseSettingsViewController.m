@@ -5,13 +5,19 @@
     MouseInputSettings *_settings;
     UIScrollView *_scrollView;
     UIStackView *_rows;
+    NSNumber *_hostCursorControl;
+    BOOL (^_toggleStockCursor)(void);
 }
 
-+ (UINavigationController *)navigationControllerWithDone:(void (^)(void))onDone
-                                                  apply:(void (^)(void))apply {
++ (UINavigationController *)navigationControllerWithHostCursorControl:(NSNumber *)hostCursorControl
+                                                                  done:(void (^)(void))onDone
+                                                                 apply:(void (^)(void))apply
+                                                     toggleStockCursor:(BOOL (^)(void))toggleStockCursor {
     MouseSettingsViewController *settings = [[self alloc] init];
     settings.onDone = onDone;
     settings.applySettings = apply;
+    settings->_hostCursorControl = hostCursorControl;
+    settings->_toggleStockCursor = [toggleStockCursor copy];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
     navigation.modalPresentationStyle = UIModalPresentationFormSheet;
     if (@available(iOS 13.0, *)) {
@@ -43,6 +49,18 @@
 
 - (void)done {
     [self dismissViewControllerAnimated:YES completion:self.onDone];
+}
+
+- (void)toggleCapturedCursor {
+    if (_toggleStockCursor && _toggleStockCursor()) {
+        [self done];
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could Not Send Cursor Shortcut"
+                                                                   message:@"Check the stream connection and try again if both cursors are still visible."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (UILabel *)labelWithText:(NSString *)text {
@@ -163,9 +181,17 @@
     if (_settings.mode == MouseInputModeNativeDesktop) {
         [self addLabel:@"Recommended for remote desktops. Pointer speed follows iPadOS."];
         [self addSwitch:@"Local Cursor" key:@"localCursor" rebuild:YES];
-        [self addSwitch:@"Hide Remote Cursor" key:@"hideRemoteCursor" rebuild:YES];
-        if (_settings.hideRemoteCursor) {
-            [self addLabel:@"Sunshine with cursor capture control applies this automatically. On stock Sunshine, press Ctrl + Alt + Shift + N if the remote cursor is visible. Use the shortcut again to restore it before leaving desktop mode."];
+        if (!_hostCursorControl || _hostCursorControl.boolValue) {
+            [self addSwitch:@"Hide Remote Cursor" key:@"hideRemoteCursor" rebuild:NO];
+        }
+        if (_toggleStockCursor && _settings.localCursor) {
+            UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
+            toggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+            [toggle setTitle:@"Toggle Windows Cursor" forState:UIControlStateNormal];
+            [toggle addTarget:self action:@selector(toggleCapturedCursor) forControlEvents:UIControlEventTouchUpInside];
+            [toggle.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+            [_rows addArrangedSubview:toggle];
+            [self addLabel:@"Use this once if both pointers are visible. Use it again to restore the Windows cursor before leaving desktop mode."];
         }
         if (_settings.localCursor) {
             [self addChoice:@"Cursor Appearance" key:@"appearance"

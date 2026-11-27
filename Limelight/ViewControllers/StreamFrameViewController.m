@@ -893,7 +893,18 @@
     _mouseSettingsOpen = YES;
     [self updateMouseInputAvailability];
     __weak StreamFrameViewController *weakSelf = self;
-    UINavigationController *navigation = [MouseSettingsViewController navigationControllerWithDone:^{
+    NSArray<NSString*> *serverVersion = [self.streamConfig.appVersion componentsSeparatedByString:@"."];
+    // moonlight-common-c identifies Sunshine by the negative fourth version component.
+    BOOL stockSunshine = !_supportsRemoteCursorCapture && serverVersion.count == 4 &&
+                         serverVersion.lastObject.intValue < 0;
+    BOOL (^toggleStockCursor)(void) = nil;
+    if (stockSunshine) {
+        toggleStockCursor = ^BOOL{
+            StreamFrameViewController *controller = weakSelf;
+            return controller && controller->_mouseStreamConnected && MLToggleStockSunshineCursor() == 0;
+        };
+    }
+    UINavigationController *navigation = [MouseSettingsViewController navigationControllerWithHostCursorControl:@(_supportsRemoteCursorCapture) done:^{
         StreamFrameViewController *controller = weakSelf;
         if (controller) {
             controller->_mouseSettingsOpen = NO;
@@ -902,7 +913,7 @@
         }
     } apply:^{
         [weakSelf applyMouseSettings];
-    }];
+    } toggleStockCursor:toggleStockCursor];
     [self presentViewController:navigation animated:YES completion:nil];
 }
 

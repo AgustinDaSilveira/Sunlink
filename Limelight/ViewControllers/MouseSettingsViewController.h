@@ -5,7 +5,9 @@
 @property(nonatomic, copy) void (^onDone)(void);
 @property(nonatomic, copy) void (^applySettings)(void);
 
-+ (UINavigationController *)navigationControllerWithDone:(void (^)(void))onDone
-                                                  apply:(void (^)(void))apply;
++ (UINavigationController *)navigationControllerWithHostCursorControl:(NSNumber *)hostCursorControl
+                                                                  done:(void (^)(void))onDone
+                                                                 apply:(void (^)(void))apply
+                                                     toggleStockCursor:(BOOL (^)(void))toggleStockCursor;
 
 @end
