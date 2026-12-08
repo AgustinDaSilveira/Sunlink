@@ -45,6 +45,8 @@
 // Counts pointer events for the performance meter even when Input Diagnostics is off.
 @property(nonatomic) BOOL performanceMeterActive;
 - (NSString*) performanceInputSummary;
+// The same figures for telemetry: mode, absolute, pointer_hz and host_cursor.
+- (NSDictionary*) performanceInputValues;
 - (void)setRemoteCursorPixels:(NSData*)pixels width:(uint8_t)width height:(uint8_t)height
                         hotX:(uint8_t)hotX hotY:(uint8_t)hotY;
 #endif

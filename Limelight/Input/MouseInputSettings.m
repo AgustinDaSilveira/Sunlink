@@ -39,6 +39,7 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     settings.performanceMeter = ReadValue(values, @"performanceMeter", NO, 0, 1);
     // Off until the decoder-thread path has been tested on a device.
     settings.immediateVideo = ReadValue(values, @"immediateVideo", NO, 0, 1);
+    settings.telemetry = ReadValue(values, @"telemetry", YES, 0, 1);
     return settings;
 }
 
@@ -62,7 +63,8 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
         @"invertScroll": @(self.invertScroll),
         @"diagnostics": @(self.diagnostics),
         @"performanceMeter": @(self.performanceMeter),
-        @"immediateVideo": @(self.immediateVideo)
+        @"immediateVideo": @(self.immediateVideo),
+        @"telemetry": @(self.telemetry)
     } forKey:MouseSettingsKey];
 }
 

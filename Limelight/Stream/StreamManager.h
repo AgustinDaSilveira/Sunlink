@@ -23,4 +23,11 @@
 // complete one-second statistics window is available.
 - (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary;
 
+// Telemetry for long-term analysis. Call on the main thread about twice per second: each
+// new statistics window, or a stall after two seconds without one, is sent as a JSON
+// datagram to UDP port 48100 on the PC. input holds optional pointer figures.
+- (void) sendTelemetryWithDisplayPixels:(CGSize)displayPixels input:(NSDictionary*)input;
+// Sends the closing record of the session. errorCode is 0 or the termination error.
+- (void) finishTelemetryWithError:(int)errorCode;
+
 @end

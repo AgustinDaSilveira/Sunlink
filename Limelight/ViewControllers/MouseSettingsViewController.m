@@ -227,6 +227,8 @@
     [self addLabel:@"Live video, network, latency and pointer figures. Shortcut: ⌘⇧P."];
     [self addSwitch:@"Immediate Video Decode" key:@"immediateVideo" rebuild:NO];
     [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. Applies to the next connection when Frame Pacing is off."];
+    [self addSwitch:@"Send Stats to PC" key:@"telemetry" rebuild:NO];
+    [self addLabel:@"Sends the meter figures once per second to UDP port 48100 on the streaming PC, where the Sunlink telemetry logger keeps them for analysis. They stay on your network."];
 
     UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
     reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;

@@ -40,6 +40,7 @@
     TemporarySettings *_settings;
     NSTimer *_inactivityTimer;
     NSTimer *_statsUpdateTimer;
+    NSTimer *_telemetryTimer;
     UITapGestureRecognizer *_menuTapGestureRecognizer;
     UITapGestureRecognizer *_menuDoubleTapGestureRecognizer;
     UITapGestureRecognizer *_playPauseTapGestureRecognizer;
@@ -305,6 +306,11 @@
             [_inactivityTimer invalidate];
             _inactivityTimer = nil;
         }
+        // Timers retain this controller, so stop them even if returnToMainFrame did not run.
+        [_telemetryTimer invalidate];
+        _telemetryTimer = nil;
+        [_statsUpdateTimer invalidate];
+        _statsUpdateTimer = nil;
         [[NSNotificationCenter defaultCenter] removeObserver:self];
     }
 }
@@ -347,7 +353,21 @@
 - (void)updatePerformanceMeter {
     BOOL enabled = _streamConnected && [self performanceMeterEnabled];
 #if !TARGET_OS_TV
-    _streamView.performanceMeterActive = enabled;
+    BOOL telemetry = _streamConnected && _mouseSettings.telemetry;
+    _streamView.performanceMeterActive = enabled || telemetry;
+    // Statistics windows close about once per second; polling twice as often sends each
+    // one promptly. This timer is separate so connection warnings still appear.
+    if (telemetry && _telemetryTimer == nil) {
+        _telemetryTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                           target:self
+                                                         selector:@selector(sendTelemetry)
+                                                         userInfo:nil
+                                                          repeats:YES];
+    }
+    else if (!telemetry && _telemetryTimer != nil) {
+        [_telemetryTimer invalidate];
+        _telemetryTimer = nil;
+    }
 #endif
     if (enabled && _statsUpdateTimer == nil) {
         _statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
@@ -366,6 +386,22 @@
         _meterContainer.hidden = YES;
     }
 }
+
+// Sends the closing record once; errorCode is 0 when the user ended the session.
+- (void)stopTelemetryWithError:(int)errorCode {
+    if (_telemetryTimer != nil) {
+        [_telemetryTimer invalidate];
+        _telemetryTimer = nil;
+        [_streamMan finishTelemetryWithError:errorCode];
+    }
+}
+
+#if !TARGET_OS_TV
+- (void)sendTelemetry {
+    [_streamMan sendTelemetryWithDisplayPixels:[_streamView videoContentPixelSize]
+                                         input:[_streamView performanceInputValues]];
+}
+#endif
 
 - (void)updateStatsOverlay {
     NSString *inputSummary = nil;
@@ -470,7 +506,8 @@
     [_statsUpdateTimer invalidate];
     _statsUpdateTimer = nil;
     _meterContainer.hidden = YES;
-    
+    [self stopTelemetryWithError:0];
+
     [self.navigationController popToRootViewControllerAnimated:YES];
 }
 
@@ -570,6 +607,9 @@
 #if !TARGET_OS_TV
         [self finishMouseSession];
 #endif
+        // Stop before the error dialog so its wait is not recorded as a video stall.
+        self->_streamConnected = NO;
+        [self stopTelemetryWithError:errorCode];
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         

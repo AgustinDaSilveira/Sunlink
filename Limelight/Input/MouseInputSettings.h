@@ -35,6 +35,8 @@ typedef NS_ENUM(NSInteger, MouseCursorShape) {
 @property(nonatomic) BOOL diagnostics;
 @property(nonatomic) BOOL performanceMeter;
 @property(nonatomic) BOOL immediateVideo;
+// Sends the meter figures to the PC once per statistics window (UDP port 48100).
+@property(nonatomic) BOOL telemetry;
 
 + (instancetype)load;
 + (void)reset;

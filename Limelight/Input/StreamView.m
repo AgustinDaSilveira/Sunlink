@@ -535,14 +535,26 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
     [self recordMouseSample];
 }
 
-- (NSString *)performanceInputSummary {
+- (double)currentPointerHz {
     // The rate is measured in 0.25 s windows; report zero once the pointer has been idle.
     CFTimeInterval now = CACurrentMediaTime();
-    double hz = diagnosticsStart && now - diagnosticsStart < 1.0 ? diagnosticsHz : 0;
+    return diagnosticsStart && now - diagnosticsStart < 1.0 ? diagnosticsHz : 0;
+}
+
+- (NSString *)performanceInputSummary {
     NSString *kind = mouseSettings.mode == MouseInputModeNativeDesktop ? @"absolute" : @"relative";
     return [NSString stringWithFormat:@"%@ · %@ pointer %.0f Hz · host cursor %@",
-            [MouseInputSettings nameForMode:mouseSettings.mode], kind, hz,
+            [MouseInputSettings nameForMode:mouseSettings.mode], kind, [self currentPointerHz],
             self.remoteCursorStatus ?: @"unverified"];
+}
+
+- (NSDictionary *)performanceInputValues {
+    return @{
+        @"mode": [MouseInputSettings nameForMode:mouseSettings.mode] ?: @"?",
+        @"absolute": @(mouseSettings.mode == MouseInputModeNativeDesktop),
+        @"pointer_hz": @(lround([self currentPointerHz])),
+        @"host_cursor": self.remoteCursorStatus ?: @"unverified"
+    };
 }
 
 - (void)updateMouseDiagnostics {

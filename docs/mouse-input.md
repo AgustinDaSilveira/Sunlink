@@ -40,6 +40,20 @@ Activá **Performance Meter** en **Mouse Input Mode** o pulsá **⌘⇧P** duran
 
 Para la mejor imagen en el iPad Pro, elegí la resolución de pantalla completa (2752 × 2064 en el modelo de 13"), 120 FPS, HEVC o AV1 y un bitrate de 80 a 150 Mbps en una red local estable. **Settings** admite ahora hasta 300 Mbps. Subilo mientras **Network** siga sin pérdidas y **Frames** no muestre huecos.
 
+## Telemetría en la PC
+
+Con **Send Stats to PC** activado (valor de fábrica, en **Mouse Input Mode**), Sunlink envía a la PC del stream un datagrama JSON por cada ventana de estadísticas de un segundo, al puerto UDP 48100, aunque el medidor esté oculto. Si pasan dos segundos sin cuadros, envía registros `stall` cada segundo, y al cerrar la sesión envía `end` con el código de error (0 si terminó normalmente). Cada registro lleva sesión, número de secuencia, hora, versión de la app, modelo y versión de iPadOS, configuración del stream, estado térmico y modo de bajo consumo, píxeles del vídeo en el panel y la frecuencia del puntero. Los registros `window` agregan los valores del medidor: FPS, Mbps, cuadros, pérdidas, IDR, tiempos del host, RTT, recepción, cola, envío, hueco máximo, refresco del panel y latencia estimada.
+
+`tools/telemetry/sunlink_telemetry.py` usa solo la biblioteca estándar de Python:
+
+| Comando | Qué hace |
+| --- | --- |
+| `python sunlink_telemetry.py listen` | Escucha el puerto UDP 48100 y guarda cada registro en `%LOCALAPPDATA%\Sunlink\telemetry\sunlink-AAAA-MM-DD.jsonl`. Mientras llegan datos, agrega la carga de GPU, NVENC y decodificador, relojes, temperatura y consumo de `nvidia-smi`, y la CPU de Windows. |
+| `python sunlink_telemetry.py report --days 7` | Resume en Markdown por configuración y por sesión: percentiles de latencia y de cada parte, FPS, huecos, pérdidas, cortes, RTT, bitrate, carga de la PC y estado térmico del iPad, con sugerencias. También admite `--all`, `--session ID` y `--out archivo.md`. |
+| `python sunlink_telemetry.py simulate` | Envía registros sintéticos para comprobar el registrador. |
+
+El firewall de Windows debe permitir la entrada UDP a `python.exe` en el perfil de la red que usa el iPad. Si el registrador no está en marcha, los datagramas se pierden sin afectar el stream. Los saltos en `seq` solo indican datagramas perdidos.
+
 ## Arquitectura
 
 - **Entrada y presentación local.** `UIHoverGestureRecognizer` obtiene el hover en puntos. `UITouchTypeIndirectPointer` y `UIEvent.buttonMask` aportan posición y botón durante clics y arrastres. Se conserva el cursor del sistema en la opción nativa y UIKit recibe el movimiento sin solicitar pointer lock. `UIPointerInteraction` oculta el cursor en la zona de vídeo cuando se usa una capa alternativa o se desactiva **Local Cursor**. Las capas alternativas se actualizan desde el evento de entrada. [Apple, entrada de mouse y trackpad](https://developer.apple.com/videos/play/wwdc2020/10094/) · [API de puntero](https://developer.apple.com/documentation/uikit/integrating-pointer-interactions-into-your-ipad-app)
@@ -107,6 +121,7 @@ La firma se hace en Windows. Con una cuenta gratuita, renueva la firma cada siet
 | Comprobaciones estáticas | Pasó la compilación de sintaxis C de `InputStream.c`, `ControlStream.c` y `FakeCallbacks.c`, la validación de identificadores cliente/servidor, las referencias a fuentes en el target de Xcode, el plist y la aplicación inversa en seco del parche. |
 | Release para iPad físico en GitHub Actions | Xcode 26.6 compiló la app para `iphoneos` ARM64 con el parche opcional de forma aplicado. |
 | Medidor, decodificación inmediata y ocultado automático (2026-12-08) | En Windows volvieron a pasar las pruebas C de geometría y cola con GCC 14.2. El código Objective-C nuevo todavía no se compiló: Windows no tiene compilador Objective-C. Queda pendiente el build de Actions y la prueba en el iPad. |
+| Telemetría (2026-12-08) | En Windows con Python 3.12, `listen` recibió los registros de `simulate` en dos sesiones, incluidos `stall` y `end`, les agregó muestras de `nvidia-smi` y de CPU, y `report` generó el resumen. El envío desde Sunlink se compila en Actions y falta probarlo en el iPad. |
 
 Para volver a ejecutar las pruebas C en Windows con GCC y MinGW, desde la raíz de Moonlight:
 
@@ -144,6 +159,6 @@ Las cifras de la prueba de geometría corresponden al espacio de referencia del 
 | Moonlight iOS | `Limelight/Input/{ControllerSupport.h,ControllerSupport.m,StreamView.h,StreamView.m,MouseGeometry.h,MouseInputSettings.h,MouseInputSettings.m,RemoteCursorCapture.h}` |
 | Moonlight iOS | `Limelight/Stream/{Connection.h,Connection.m,ConnectionCallbacks.h,StreamConfiguration.h,StreamManager.h,StreamManager.m,VideoDecoderRenderer.h,VideoDecoderRenderer.m}` |
 | Moonlight iOS | `Limelight/ViewControllers/{MainFrameViewController.m,SettingsViewController.m,StreamFrameViewController.m,MouseSettingsViewController.h,MouseSettingsViewController.m}`, `Moonlight.xcodeproj/project.pbxproj` |
-| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `docs/mouse-input.md` |
+| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `tools/telemetry/sunlink_telemetry.py`, `docs/mouse-input.md` |
 | moonlight-common-c | Revisión base `421bd74e`. Parche opcional sobre `src/{ControlStream.c,Limelight.h}`. |
 | Sunshine | `src/{cursor_capture.h,input.cpp,rtsp.cpp,stream.cpp}`, `src/platform/windows/{cursor_shape.h,display_base.cpp}`, `tests/unit/test_cursor_capture.cpp` |
