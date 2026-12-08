@@ -48,11 +48,13 @@ Con **Send Stats to PC** activado (valor de fábrica, en **Mouse Input Mode**), 
 
 | Comando | Qué hace |
 | --- | --- |
-| `python sunlink_telemetry.py listen` | Escucha el puerto UDP 48100 y guarda cada registro en `%LOCALAPPDATA%\Sunlink\telemetry\sunlink-AAAA-MM-DD.jsonl`. Mientras llegan datos, agrega la carga de GPU, NVENC y decodificador, relojes, temperatura y consumo de `nvidia-smi`, y la CPU de Windows. |
-| `python sunlink_telemetry.py report --days 7` | Resume en Markdown por configuración y por sesión: percentiles de latencia y de cada parte, FPS, huecos, pérdidas, cortes, RTT, bitrate, carga de la PC y estado térmico del iPad, con sugerencias. También admite `--all`, `--session ID` y `--out archivo.md`. |
+| `python sunlink_telemetry.py listen` | Escucha el puerto UDP 48100, sirve el panel en vivo en el puerto TCP 48101 y guarda cada registro en `%LOCALAPPDATA%\Sunlink\telemetry\sunlink-AAAA-MM-DD.jsonl`. Mientras llegan datos, agrega la carga de GPU, NVENC y decodificador, relojes, temperatura y consumo de `nvidia-smi`, la CPU de Windows y un ping cada 20 ms al iPad y al router (mediana, peor valor, pérdidas y picos de más de 30 ms por segundo). `--no-ping` y `--http-port 0` los desactivan. |
+| `python sunlink_telemetry.py report --days 7` | Resume en Markdown por configuración y por sesión, separando el arranque (cortes o pérdidas en los primeros 30 s): percentiles de latencia y de cada parte, FPS, tirones por minuto (huecos de más de 50 ms), pérdidas, cortes, ping al iPad y al router, RTT, bitrate, carga de la PC y estado térmico del iPad, con sugerencias. También admite `--all`, `--session ID` y `--out archivo.md`. |
 | `python sunlink_telemetry.py simulate` | Envía registros sintéticos para comprobar el registrador. |
 
-El firewall de Windows debe permitir la entrada UDP a `python.exe` en el perfil de la red que usa el iPad. Si el registrador no está en marcha, los datagramas se pierden sin afectar el stream. Los saltos en `seq` solo indican datagramas perdidos.
+**Panel en vivo:** `http://<IP de la PC>:48101` desde el iPad o `http://localhost:48101` en la PC. Muestra cifras clave del intervalo elegido y gráficos alineados en el tiempo: latencia por partes, tirones, FPS, red (RTT de Sunlink y ping al iPad y al router), bitrate y carga de la PC. Marca en rojo los cortes de video y tiene un cursor que muestra los valores de todos los gráficos en el mismo instante, además de una tabla. Guarda en memoria los últimos 7 días; el historial completo queda en los archivos `.jsonl`. El panel no tiene contraseña: cualquiera en la misma red puede verlo.
+
+El firewall de Windows debe permitir la entrada UDP y TCP a `python.exe` en el perfil de la red que usa el iPad. Si el registrador no está en marcha, los datagramas se pierden sin afectar el stream. Los saltos en `seq` solo indican datagramas perdidos.
 
 ## Arquitectura
 
@@ -159,6 +161,6 @@ Las cifras de la prueba de geometría corresponden al espacio de referencia del 
 | Moonlight iOS | `Limelight/Input/{ControllerSupport.h,ControllerSupport.m,StreamView.h,StreamView.m,MouseGeometry.h,MouseInputSettings.h,MouseInputSettings.m,RemoteCursorCapture.h}` |
 | Moonlight iOS | `Limelight/Stream/{Connection.h,Connection.m,ConnectionCallbacks.h,StreamConfiguration.h,StreamManager.h,StreamManager.m,VideoDecoderRenderer.h,VideoDecoderRenderer.m}` |
 | Moonlight iOS | `Limelight/ViewControllers/{MainFrameViewController.m,SettingsViewController.m,StreamFrameViewController.m,MouseSettingsViewController.h,MouseSettingsViewController.m}`, `Moonlight.xcodeproj/project.pbxproj` |
-| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `tools/telemetry/sunlink_telemetry.py`, `docs/mouse-input.md` |
+| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `tools/telemetry/{sunlink_telemetry.py,dashboard.html}`, `docs/mouse-input.md` |
 | moonlight-common-c | Revisión base `421bd74e`. Parche opcional sobre `src/{ControlStream.c,Limelight.h}`. |
 | Sunshine | `src/{cursor_capture.h,input.cpp,rtsp.cpp,stream.cpp}`, `src/platform/windows/{cursor_shape.h,display_base.cpp}`, `tests/unit/test_cursor_capture.cpp` |

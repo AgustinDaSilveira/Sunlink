@@ -6,9 +6,13 @@ one-second statistics window to UDP port 48100 on the streaming PC, plus "stall"
 records when no video arrives and an "end" record when the session closes. This tool
 stores those records with PC-side GPU and CPU figures and summarises them.
 
-    python sunlink_telemetry.py listen   [--dir DIR] [--port 48100] [--quiet]
+    python sunlink_telemetry.py listen   [--dir DIR] [--port 48100] [--http-port 48101] [--no-ping] [--quiet]
     python sunlink_telemetry.py report   [--dir DIR] [--days 7 | --all | --session ID] [--out FILE]
     python sunlink_telemetry.py simulate [--host 127.0.0.1] [--seconds 20] [--interval 1]
+
+While listening it also serves a live dashboard at http://<PC>:48101 (dashboard.html next
+to this script) and, during sessions, pings the iPad and the router every 20 ms so Wi-Fi
+hiccups show up next to the stream figures.
 
 Records go to DIR/sunlink-YYYY-MM-DD.jsonl, one JSON object per line. DIR defaults to
 %SUNLINK_TELEMETRY_DIR%, else %LOCALAPPDATA%\\Sunlink\\telemetry (or ~/.sunlink/telemetry).
@@ -20,6 +24,7 @@ import collections
 import datetime as dt
 import glob
 import gzip
+import http.server
 import json
 import math
 import os
@@ -29,9 +34,15 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 
 DEFAULT_PORT = 48100
+DEFAULT_HTTP_PORT = 48101
+PING_INTERVAL = 0.02        # seconds between pings to each target
+PING_SPIKE_MS = 30.0        # a ping slower than this counts as a spike
+STORE_DAYS = 7              # days of history the dashboard keeps in memory
+STUTTER_GAP_MS = 50.0       # a frame gap above this is a visible hitch
 SCHEMA = 1
 HOST_SAMPLE_MAX_AGE = 5.0   # seconds a PC sample stays attached to client records
 SAMPLER_IDLE_STOP = 20.0    # stop PC sampling this long after the last datagram
@@ -144,6 +155,243 @@ class HostSampler:
 
 
 # ---------------------------------------------------------------------------
+# Wi-Fi probe: pings the iPad and the router while a session is active
+
+
+def default_gateway():
+    """IPv4 default gateway with the lowest metric, from `route print`."""
+    if os.name != "nt":
+        return None
+    try:
+        output = subprocess.run(["route", "print", "-4", "0.0.0.0"], capture_output=True, text=True,
+                                timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    best = None
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+            try:
+                metric = int(parts[-1])
+                socket.inet_aton(parts[2])
+            except (ValueError, OSError):
+                continue
+            if best is None or metric < best[0]:
+                best = (metric, parts[2])
+    return best[1] if best else None
+
+
+class PingMonitor:
+    """Pings each target every 20 ms with IcmpSendEcho (no admin rights) and keeps
+    per-second summaries: median, maximum, lost and spikes over 30 ms."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.targets = {}        # name -> address
+        self.threads = {}
+        self.summary = {}        # name -> {"t": time, ...}
+        self.last_demand = 0.0
+        self.available = os.name == "nt"
+
+    def demand(self, name, address):
+        if not self.available or not address:
+            return
+        self.last_demand = time.time()
+        with self.lock:
+            if self.targets.get(name) != address or name not in self.threads:
+                self.targets[name] = address
+                thread = threading.Thread(target=self._loop, args=(name, address), daemon=True)
+                self.threads[name] = thread
+                thread.start()
+
+    def snapshot(self):
+        now = time.time()
+        with self.lock:
+            return {name: {k: v for k, v in data.items() if k != "t"}
+                    for name, data in self.summary.items() if now - data["t"] < 2.5}
+
+    def _loop(self, name, address):
+        import ctypes
+        from ctypes import wintypes
+        iphlpapi = ctypes.windll.iphlpapi
+        iphlpapi.IcmpCreateFile.restype = wintypes.HANDLE
+        iphlpapi.IcmpSendEcho.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.WORD,
+                                          ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD]
+        iphlpapi.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
+        try:
+            destination = int.from_bytes(socket.inet_aton(address), "little")
+        except OSError:
+            return
+        handle = iphlpapi.IcmpCreateFile()
+        payload = b"sunlink-probe-32-bytes-payload!!"
+        reply = ctypes.create_string_buffer(28 + len(payload) + 8 + 64)
+        samples, lost, window_start = [], 0, time.time()
+        try:
+            while self.targets.get(name) == address and time.time() - self.last_demand < SAMPLER_IDLE_STOP:
+                start = time.perf_counter()
+                ok = iphlpapi.IcmpSendEcho(handle, destination, payload, len(payload), None, reply,
+                                           ctypes.sizeof(reply), 500)
+                elapsed = (time.perf_counter() - start) * 1000.0
+                if ok:
+                    samples.append(elapsed)
+                else:
+                    lost += 1
+                now = time.time()
+                if now - window_start >= 1.0:
+                    ordered = sorted(samples)
+                    with self.lock:
+                        self.summary[name] = {
+                            "t": now,
+                            "p50": round(ordered[len(ordered) // 2], 1) if ordered else None,
+                            "max": round(ordered[-1], 1) if ordered else None,
+                            "lost": lost,
+                            # Isolated lost replies also happen towards the router (ICMP rate limits),
+                            # so only slow replies count as spikes; losses are reported apart.
+                            "spikes": sum(1 for v in samples if v > PING_SPIKE_MS),
+                            "n": len(samples) + lost,
+                        }
+                    samples, lost, window_start = [], 0, now
+                time.sleep(max(0.0, PING_INTERVAL - (time.perf_counter() - start)))
+        finally:
+            iphlpapi.IcmpCloseHandle(handle)
+            with self.lock:
+                if self.threads.get(name) is threading.current_thread():
+                    del self.threads[name]
+
+
+# ---------------------------------------------------------------------------
+# In-memory history for the dashboard
+
+
+def compact(record):
+    """The fields the dashboard draws, flattened."""
+    pc = record.get("pc") or {}
+    ping = record.get("ping") or {}
+    ipad, router = ping.get("ipad") or {}, ping.get("router") or {}
+    out = {"seq": record.get("seq"), "t": record.get("recv_t", record.get("t")), "type": record.get("type")}
+    for key in ("latency_ms", "host_ms", "network_ms", "receive_ms", "queue_ms", "submit_ms", "display_ms",
+                "fps", "gap_max_ms", "receive_max_ms", "queue_max_ms", "rtt_ms", "rtt_var_ms", "mbps",
+                "loss_pct", "dropped", "frames", "idr", "refresh_hz", "stalled_s", "thermal", "error"):
+        if key in record:
+            out[key] = record[key]
+    if isinstance(record.get("queue_ms"), (int, float)) and isinstance(record.get("submit_ms"), (int, float)):
+        out["queue_submit_ms"] = round(record["queue_ms"] + record["submit_ms"], 2)
+    pointer = (record.get("input") or {}).get("pointer_hz")
+    if pointer is not None:
+        out["pointer_hz"] = pointer
+    for key, name in (("enc_pct", "enc"), ("gpu_pct", "gpu"), ("cpu_pct", "cpu"), ("gpu_temp_c", "gpu_temp")):
+        if key in pc:
+            out[name] = pc[key]
+    for prefix, data in (("ping_ipad", ipad), ("ping_router", router)):
+        for key in ("p50", "max", "lost", "spikes"):
+            if data.get(key) is not None:
+                out[f"{prefix}_{key}"] = data[key]
+    return out
+
+
+class Store:
+    """Recent sessions for the dashboard, loaded from the log files and kept current."""
+
+    def __init__(self, directory):
+        self.lock = threading.Lock()
+        self.sessions = collections.OrderedDict()
+        cutoff = time.time() - STORE_DAYS * 86400
+        for record in load_records(directory):
+            if record.get("recv_t", 0) >= cutoff:
+                self.add(record)
+
+    def add(self, record):
+        session = record.get("session")
+        if not session:
+            return
+        with self.lock:
+            entry = self.sessions.get(session)
+            if entry is None:
+                entry = {"meta": {"session": session, "start": record.get("recv_t"), "src": record.get("src"),
+                                  "client": record.get("client", {}), "stream": record.get("stream", {}),
+                                  "display": [record.get("display_w"), record.get("display_h")]},
+                         "records": []}
+                self.sessions[session] = entry
+            entry["meta"]["last"] = record.get("recv_t")
+            entry["meta"]["stream"] = record.get("stream", entry["meta"]["stream"])
+            if record.get("type") == "end":
+                entry["meta"]["ended"] = True
+            entry["records"].append(compact(record))
+
+    def list(self):
+        with self.lock:
+            items = []
+            for entry in self.sessions.values():
+                meta = dict(entry["meta"])
+                meta["windows"] = sum(1 for r in entry["records"] if r.get("type") == "window")
+                items.append(meta)
+        return sorted(items, key=lambda m: m.get("start") or 0, reverse=True)
+
+    def records(self, session, after):
+        with self.lock:
+            entry = self.sessions.get(session)
+            if entry is None:
+                return None
+            return [r for r in entry["records"] if (r.get("seq") or 0) > after]
+
+
+def make_dashboard_server(store, port):
+    page_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, code, body, kind):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            url = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(url.query)
+            if url.path in ("/", "/index.html"):
+                try:
+                    with open(page_path, "rb") as handle:
+                        self.send(200, handle.read(), "text/html; charset=utf-8")
+                except OSError:
+                    self.send(500, b"dashboard.html not found", "text/plain")
+            elif url.path == "/api/sessions":
+                self.send(200, json.dumps(store.list()).encode(), "application/json")
+            elif url.path == "/api/records":
+                session = (query.get("session") or [""])[0]
+                try:
+                    after = int((query.get("after") or ["-1"])[0])
+                except ValueError:
+                    after = -1
+                rows = store.records(session, after)
+                if rows is None:
+                    self.send(404, b"[]", "application/json")
+                else:
+                    self.send(200, json.dumps(rows, separators=(",", ":")).encode(), "application/json")
+            else:
+                self.send(404, b"not found", "text/plain")
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+        address_family = socket.AF_INET6
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            super().server_bind()
+
+    try:
+        return Server(("::", port), Handler)
+    except OSError:
+        Server.address_family = socket.AF_INET
+        Server.server_bind = http.server.ThreadingHTTPServer.server_bind
+        return Server(("0.0.0.0", port), Handler)
+
+
+# ---------------------------------------------------------------------------
 # listen
 
 
@@ -168,6 +416,16 @@ def listen(args):
         return 1
     sock.settimeout(1.0)
     sampler = HostSampler()
+    pinger = PingMonitor()
+    gateway = None if args.no_ping else default_gateway()
+    store = Store(args.dir)
+    if args.http_port:
+        try:
+            server = make_dashboard_server(store, args.http_port)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            log(args, f"Dashboard on http://localhost:{args.http_port}")
+        except OSError as error:
+            log(args, f"Dashboard disabled: {error}")
     log(args, f"Listening on UDP {args.port}, writing to {args.dir}")
 
     current_day, handle = None, None
@@ -193,6 +451,13 @@ def listen(args):
             host = sampler.snapshot()
             if host:
                 record["pc"] = host
+            if not args.no_ping and record["type"] != "end":
+                pinger.demand("ipad", record["src"] if "." in record["src"] else None)
+                pinger.demand("router", gateway)
+                ping = pinger.snapshot()
+                if ping:
+                    record["ping"] = ping
+            store.add(record)
 
             day = dt.datetime.now().strftime("%Y-%m-%d")
             if day != current_day:
@@ -289,7 +554,42 @@ def config_key(record):
             f"{stream.get('pipeline')}")
 
 
-def summarise(session, records):
+STARTUP_LIMIT_S = 30.0
+
+
+def steady_start(records):
+    """Index of the first record after the start-up phase.
+
+    Stalls, lost frames or near-empty windows in the first 30 s belong to start-up
+    (display switching, first key frame); they are reported apart so they do not
+    distort the figures for normal use.
+    """
+    if not records:
+        return 0
+    t0 = records[0].get("recv_t", records[0].get("t", 0))
+    start = 0
+    for index, record in enumerate(records):
+        if record.get("recv_t", record.get("t", 0)) - t0 > STARTUP_LIMIT_S:
+            break
+        kind = record.get("type")
+        if kind == "stall" or (kind == "window" and ((record.get("dropped") or 0) > 0 or (record.get("fps") or 0) < 5)):
+            start = index + 1
+    return start
+
+
+def summarise(session, all_records):
+    start = steady_start(all_records)
+    startup = all_records[:start]
+    records = all_records[start:] or all_records[-1:]
+    t0 = all_records[0].get("recv_t", all_records[0].get("t", 0))
+    startup_info = None
+    if startup:
+        startup_info = {
+            "seconds": records[0].get("recv_t", records[0].get("t", 0)) - t0,
+            "stall_s": max(numbers(startup, "stalled_s"), default=0.0),
+            "lost": int(sum(numbers(startup, "dropped"))),
+            "first_receive_ms": max(numbers(startup, "receive_max_ms"), default=None),
+        }
     windows = [r for r in records if r.get("type") == "window"]
     stalls = [r for r in records if r.get("type") == "stall"]
     ends = [r for r in records if r.get("type") == "end"]
@@ -309,16 +609,26 @@ def summarise(session, records):
     if stalls:
         stall_runs.append(run_max)
 
-    seqs = sorted({r.get("seq") for r in records if isinstance(r.get("seq"), int)})
+    seqs = sorted({r.get("seq") for r in all_records if isinstance(r.get("seq"), int)})
     expected = (seqs[-1] - seqs[0] + 1) if seqs else 0
     frames = sum(numbers(windows, "frames"))
     dropped = sum(numbers(windows, "dropped"))
     fps = numbers(windows, "fps")
     pointer = [v for v in numbers(windows, "pointer_hz", "input") if v > 0]
+    gaps = numbers(windows, "gap_max_ms")
+
+    def ping_values(target, key):
+        values = []
+        for record in windows:
+            value = ((record.get("ping") or {}).get(target) or {}).get(key)
+            if isinstance(value, (int, float)):
+                values.append(float(value))
+        return values
 
     s = {
         "session": session,
-        "start": dt.datetime.fromtimestamp(first.get("recv_t", first.get("t", 0))),
+        "start": dt.datetime.fromtimestamp(t0),
+        "startup": startup_info,
         "minutes": len(windows) / 60.0,
         "config": config_key(first),
         "client": first.get("client", {}),
@@ -336,7 +646,13 @@ def summarise(session, records):
         "rtt": numbers(windows, "rtt_ms"),
         "rtt_var": numbers(windows, "rtt_var_ms"),
         "mbps": numbers(windows, "mbps"),
-        "gap": numbers(windows, "gap_max_ms"),
+        "gap": gaps,
+        "stutters_per_min": (sum(1 for v in gaps if v > STUTTER_GAP_MS) / (len(windows) / 60.0)
+                             if windows else None),
+        "ping_ipad_max": ping_values("ipad", "max"),
+        "ping_ipad_spikes_per_min": (sum(ping_values("ipad", "spikes")) / (len(ping_values("ipad", "spikes")) / 60.0)
+                                     if ping_values("ipad", "spikes") else None),
+        "ping_router_max": ping_values("router", "max"),
         "refresh": numbers(windows, "refresh_hz"),
         "fps": fps,
         "fps_low_pct": 100.0 * sum(1 for v in fps if target and v < 0.95 * target) / len(fps) if fps else None,
@@ -344,10 +660,10 @@ def summarise(session, records):
         "idr_per_min": sum(numbers(windows, "idr")) / (len(windows) / 60.0) if windows else None,
         "stalls": len(stall_runs),
         "stall_s": sum(stall_runs),
-        "thermal_max": max(numbers(records, "thermal"), default=None),
+        "thermal_max": max(numbers(all_records, "thermal"), default=None),
         "thermal_serious_pct": (100.0 * sum(1 for v in numbers(windows, "thermal") if v >= 2) / len(windows)
                                 if windows else None),
-        "low_power": any(r.get("low_power") for r in records),
+        "low_power": any(r.get("low_power") for r in all_records),
         "pointer": pointer,
         "enc": numbers(windows, "enc_pct", "pc"),
         "gpu": numbers(windows, "gpu_pct", "pc"),
@@ -366,6 +682,12 @@ def advice(s):
     rtt95, var95 = percentile(s["rtt"], 95), percentile(s["rtt_var"], 95)
     if stream.get("pipeline") != "immediate decode" and queue50 is not None and target and queue50 > 250.0 / target:
         tips.append(f"Queue median {queue50:.1f} ms: try Immediate Video Decode (Frame Pacing off).")
+    ipad95, router95 = percentile(s["ping_ipad_max"], 95), percentile(s["ping_router_max"], 95)
+    if ipad95 is not None and ipad95 > 40 and (router95 is None or router95 < 20):
+        tips.append(f"Ping to the iPad reaches {ipad95:.0f} ms each second while the router stays fast: the iPad's "
+                    "Wi-Fi link is weak or scanning; move closer to the router or keep it on 5/6 GHz.")
+    if s["stutters_per_min"] and s["stutters_per_min"] > 3:
+        tips.append(f"{s['stutters_per_min']:.0f} hitches per minute (frame gaps over {STUTTER_GAP_MS:.0f} ms).")
     if s["loss_pct"] and s["loss_pct"] > 0.2 or s["stalls"]:
         tips.append("Lost frames or stalls: lower the bitrate, use 5 GHz/6 GHz Wi-Fi close to the router, "
                     "or wire the PC.")
@@ -386,8 +708,13 @@ def advice(s):
     if target and max_fps and target < max_fps:
         tips.append(f"Stream at {target} FPS on a {max_fps} Hz panel: 120 FPS halves the frame interval.")
     if s["fps_low_pct"] and s["fps_low_pct"] > 5 and not s["loss_pct"]:
-        tips.append(f"{s['fps_low_pct']:.0f} % of seconds below 95 % of the target FPS without loss: "
-                    "the host is not producing frames (static desktop or capture limit).")
+        tips.append(f"{s['fps_low_pct']:.0f} % of seconds below 95 % of the target FPS without loss: the host "
+                    "sends fewer frames while the screen does not change (Sunshine keeps at least 60 FPS); "
+                    "this only matters if it also happens during motion.")
+    startup = s["startup"]
+    if startup and startup["seconds"] > 5:
+        tips.append(f"Start-up took {startup['seconds']:.0f} s ({startup['lost']} frames lost, stall "
+                    f"{startup['stall_s']:.1f} s): check whether it repeats in other sessions.")
     if s["thermal_serious_pct"]:
         tips.append(f"iPad thermal state serious or worse {s['thermal_serious_pct']:.0f} % of the time.")
     if s["low_power"]:
@@ -427,8 +754,8 @@ def report(args):
     for s in summaries:
         groups.setdefault(s["config"], []).append(s)
     out.append("## Configurations\n")
-    out.append("| Configuration | Min | Latency p50 | p95 | Queue p50 | Host p95 | RTT p95 | FPS p5 | Loss | Stalls/h |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| Configuration | Min | Latency p50 | p95 | Queue p50 | Host p95 | RTT p95 | FPS p5 | Loss | Hitches/min | Stalls/h |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for key, group in groups.items():
         pool = lambda name: [v for s in group for v in s[name]]
         minutes = sum(s["minutes"] for s in group)
@@ -438,6 +765,7 @@ def report(args):
                    f"{fmt(percentile(pool('latency'), 95))} | {fmt(percentile(pool('queue'), 50))} | "
                    f"{fmt(percentile(pool('host'), 95))} | {fmt(percentile(pool('rtt'), 95), 0)} | "
                    f"{fmt(percentile(pool('fps'), 5))} | {fmt(mean(frames_loss), 2, ' %')} | "
+                   f"{fmt(mean([s['stutters_per_min'] for s in group if s['stutters_per_min'] is not None]), 1)} | "
                    f"{fmt(stalls / (minutes / 60.0) if minutes else None, 1)} |")
     out.append("")
 
@@ -448,6 +776,11 @@ def report(args):
         out.append(f"- {s['config']}; {client.get('app')} on {client.get('device')} iPadOS {client.get('os')}; "
                    f"panel up to {client.get('max_fps')} Hz, measured {fmt(percentile(s['refresh'], 50), 0)} Hz; "
                    f"view {fmt(s['display'][0], 0)}x{fmt(s['display'][1], 0)} px.")
+        if s["startup"]:
+            st = s["startup"]
+            out.append(f"- Start-up: stable video after {st['seconds']:.1f} s (stall {st['stall_s']:.1f} s, "
+                       f"{st['lost']} frames lost, slowest first frame {fmt(st['first_receive_ms'])} ms); "
+                       "excluded from the figures below.")
         out.append(f"- Latency p50 {fmt(percentile(s['latency'], 50))} ms, p95 {fmt(percentile(s['latency'], 95))}, "
                    f"p99 {fmt(percentile(s['latency'], 99))}, max {fmt(max(s['latency'], default=None))}.")
         out.append(f"- Parts p50/p95 (ms): host {fmt(percentile(s['host'], 50))}/{fmt(percentile(s['host'], 95))}, "
@@ -458,13 +791,19 @@ def report(args):
                    f"submit {fmt(percentile(s['submit'], 50), 2)}/{fmt(percentile(s['submit'], 95), 2)}, "
                    f"display {fmt(percentile(s['display_ms'], 50))}.")
         out.append(f"- Frames: mean {fmt(mean(s['fps']))} FPS, p5 {fmt(percentile(s['fps'], 5))}, "
-                   f"{fmt(s['fps_low_pct'], 0)} % of seconds under 95 % of target; worst gap p95 "
+                   f"{fmt(s['fps_low_pct'], 0)} % of seconds under 95 % of target; hitches (gap > "
+                   f"{STUTTER_GAP_MS:.0f} ms) {fmt(s['stutters_per_min'], 1)}/min; worst gap p95 "
                    f"{fmt(percentile(s['gap'], 95))} ms, max {fmt(max(s['gap'], default=None))} ms; "
                    f"key frames {fmt(s['idr_per_min'], 1)}/min.")
         out.append(f"- Network: RTT p50 {fmt(percentile(s['rtt'], 50), 0)} ms, p95 {fmt(percentile(s['rtt'], 95), 0)} ms, "
                    f"variance p95 {fmt(percentile(s['rtt_var'], 95), 0)} ms; lost frames {fmt(s['loss_pct'], 3)} %; "
                    f"stalls {s['stalls']} ({s['stall_s']:.1f} s); bitrate mean {fmt(mean(s['mbps']))} Mbps, "
                    f"p95 {fmt(percentile(s['mbps'], 95))}.")
+        if s["ping_ipad_max"]:
+            out.append(f"- Wi-Fi probe (ping every 20 ms): iPad worst per second p50 {fmt(percentile(s['ping_ipad_max'], 50), 0)} ms, "
+                       f"p95 {fmt(percentile(s['ping_ipad_max'], 95), 0)} ms, spikes over {PING_SPIKE_MS:.0f} ms "
+                       f"{fmt(s['ping_ipad_spikes_per_min'], 1)}/min; router worst per second p95 "
+                       f"{fmt(percentile(s['ping_router_max'], 95), 0)} ms.")
         out.append(f"- PC: NVENC p50/p95 {fmt(percentile(s['enc'], 50), 0)}/{fmt(percentile(s['enc'], 95), 0)} %, "
                    f"GPU {fmt(percentile(s['gpu'], 50), 0)}/{fmt(percentile(s['gpu'], 95), 0)} %, "
                    f"CPU {fmt(percentile(s['cpu'], 50), 0)}/{fmt(percentile(s['cpu'], 95), 0)} %, "
@@ -550,6 +889,8 @@ def main():
     p = sub.add_parser("listen", help="record datagrams from Sunlink")
     p.add_argument("--dir", default=default_dir())
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--http-port", type=int, default=DEFAULT_HTTP_PORT, help="dashboard port, 0 to disable")
+    p.add_argument("--no-ping", action="store_true", help="do not ping the iPad and the router")
     p.add_argument("--quiet", action="store_true", help="no console output")
     p.set_defaults(func=listen)
 

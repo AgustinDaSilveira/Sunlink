@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunlink · Estadísticas</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --page: #f9f9f9;
+    --surface-1: #ffffff;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --border: rgba(11,11,11,0.10);
+    --critical: #dc3c3d;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --series-4: #f2a600;
+    --series-5: #ee7fac;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --page: #0b0b0b;
+      --surface-1: #191919;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --grid: #303030;
+      --axis: #474747;
+      --border: rgba(255,255,255,0.10);
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --series-4: #d28e05;
+      --series-5: #e24d8b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text-primary);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1280px; margin: 0 auto; padding: 16px 20px 40px; }
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  #status { color: var(--text-secondary); }
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  .filters label { color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
+  select { max-width: 100%; }
+  .filters label { min-width: 0; max-width: 100%; }
+  select, button {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+  }
+  button { cursor: pointer; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+  .tile .label { color: var(--text-secondary); font-size: 12px; }
+  .tile .value { font-size: 24px; font-weight: 600; margin-top: 2px; }
+  .tile .sub { color: var(--text-secondary); font-size: 12px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 12px; }
+  @media (max-width: 640px) { .charts { grid-template-columns: 1fr; } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 12px 12px 6px; position: relative; }
+  .card h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .card .subtitle { color: var(--text-secondary); font-size: 12px; margin-bottom: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-secondary); font-size: 12px; margin: 2px 0 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .key-line { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
+  .key-rect { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  canvas { width: 100%; height: 190px; display: block; touch-action: pan-y; }
+  .tooltip {
+    position: absolute; pointer-events: none; z-index: 5; min-width: 170px;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.12); padding: 8px 10px; font-size: 12px;
+  }
+  .tooltip .time { color: var(--text-secondary); margin-bottom: 4px; }
+  .tooltip .row { display: flex; align-items: center; gap: 8px; }
+  .tooltip .row strong { font-variant-numeric: tabular-nums; min-width: 52px; }
+  .tooltip .row .name { color: var(--text-secondary); }
+  .tooltip .alert { margin-top: 4px; font-weight: 600; }
+  .table-wrap { margin-top: 16px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; overflow: auto; max-height: 480px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 12px; }
+  th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--surface-1); color: var(--text-secondary); font-weight: 600; }
+  th:first-child, td:first-child { text-align: left; }
+  .empty { color: var(--text-secondary); padding: 30px 0; }
+  .loading { opacity: 0.5; }
+</style>
+</head>
+<body class="viz-root">
+<main>
+  <header>
+    <h1>Sunlink · Estadísticas</h1>
+    <span id="status">Conectando…</span>
+  </header>
+  <div class="filters">
+    <label>Sesión <select id="session"></select></label>
+    <label>Intervalo
+      <select id="range">
+        <option value="300">Últimos 5 min</option>
+        <option value="1800">Últimos 30 min</option>
+        <option value="0">Sesión completa</option>
+      </select>
+    </label>
+    <button id="tableToggle" type="button">Ver tabla</button>
+  </div>
+  <section class="tiles" id="tiles"></section>
+  <section class="charts" id="charts"></section>
+  <section class="table-wrap" id="tableWrap" hidden>
+    <table id="table"></table>
+  </section>
+</main>
+<script>
+"use strict";
+
+// Each chart plots one unit on one axis. Series take palette slots in fixed order.
+const CHARTS = [
+  { id: "latency", title: "Latencia estimada", unit: "ms",
+    subtitle: "Desde la captura en la PC hasta la pantalla, sin la decodificación del iPad (ms)", stacked: true,
+    series: [
+      { key: "host_ms", name: "PC: captura y codificación" },
+      { key: "network_ms", name: "Red: medio RTT" },
+      { key: "receive_ms", name: "Recepción del cuadro" },
+      { key: "queue_submit_ms", name: "Cola y envío al decodificador" },
+      { key: "display_ms", name: "Espera del refresco" } ] },
+  { id: "gaps", title: "Tirones", unit: "ms",
+    subtitle: "Mayor hueco entre dos cuadros en cada segundo (ms). Con la pantalla quieta ronda 17–20 ms",
+    series: [ { key: "gap_max_ms", name: "Hueco máximo" } ],
+    reference: () => ({ value: 50, label: "50 ms: tirón visible" }) },
+  { id: "fps", title: "Cuadros por segundo", unit: "FPS",
+    subtitle: "Cuadros recibidos por segundo. Bajan solos cuando la pantalla no cambia",
+    series: [ { key: "fps", name: "FPS recibidos" } ],
+    reference: meta => meta && meta.stream && meta.stream.fps ? { value: meta.stream.fps, label: `objetivo ${meta.stream.fps}` } : null },
+  { id: "network", title: "Red", unit: "ms",
+    subtitle: "Tiempo de ida y vuelta (ms). El ping lo mide la PC cada 20 ms; se muestra el peor de cada segundo",
+    series: [
+      { key: "rtt_ms", name: "RTT de Sunlink" },
+      { key: "ping_ipad_max", name: "Ping al iPad (peor)" },
+      { key: "ping_router_max", name: "Ping al router (peor)" } ] },
+  { id: "bitrate", title: "Bitrate", unit: "Mbps",
+    subtitle: "Datos de video recibidos (Mbps)",
+    series: [ { key: "mbps", name: "Mbps recibidos" } ],
+    reference: meta => meta && meta.stream && meta.stream.bitrate_kbps ? { value: meta.stream.bitrate_kbps / 1000, label: "límite" } : null },
+  { id: "pc", title: "Carga de la PC", unit: "%",
+    subtitle: "Uso del codificador NVENC, de la GPU y de la CPU (%)", fixedMax: 100,
+    series: [
+      { key: "enc", name: "NVENC" },
+      { key: "gpu", name: "GPU" },
+      { key: "cpu", name: "CPU" } ] },
+];
+
+const state = { sessions: [], session: null, follow: true, records: [], lastSeq: -1, hoverT: null, hoverChart: null };
+const $ = id => document.getElementById(id);
+const fmt = (v, digits = 1) => v == null || !isFinite(v) ? "—" :
+  Number(v).toLocaleString("es", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+const clock = t => new Date(t * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+
+function percentile(values, p) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const pos = (sorted.length - 1) * p / 100, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+const nums = (rows, key) => rows.map(r => r[key]).filter(v => typeof v === "number" && isFinite(v));
+
+// ---------- chart scaffolding ----------
+
+function buildCharts() {
+  const container = $("charts");
+  for (const chart of CHARTS) {
+    const card = document.createElement("div");
+    card.className = "card";
+    const title = document.createElement("h2");
+    title.textContent = chart.title;
+    const subtitle = document.createElement("div");
+    subtitle.className = "subtitle";
+    subtitle.textContent = chart.subtitle;
+    card.append(title, subtitle);
+    if (chart.series.length > 1) {
+      const legend = document.createElement("div");
+      legend.className = "legend";
+      chart.series.forEach((series, i) => {
+        const item = document.createElement("span");
+        const key = document.createElement("i");
+        key.className = chart.stacked ? "key-rect" : "key-line";
+        key.style.background = `var(--series-${i + 1})`;
+        item.append(key, document.createTextNode(series.name));
+        legend.append(item);
+      });
+      card.append(legend);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `${chart.title}: ${chart.subtitle}. Los valores están en la tabla.`);
+    const tooltip = document.createElement("div");
+    tooltip.className = "tooltip";
+    tooltip.hidden = true;
+    card.append(canvas, tooltip);
+    container.append(card);
+    chart.canvas = canvas;
+    chart.tooltip = tooltip;
+    chart.card = card;
+    canvas.addEventListener("pointermove", e => hover(chart, e));
+    canvas.addEventListener("pointerdown", e => hover(chart, e));
+    canvas.addEventListener("pointerleave", () => { state.hoverT = null; state.hoverChart = null; drawAll(); });
+  }
+  new ResizeObserver(() => drawAll()).observe(container);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => drawAll());
+}
+
+function visibleRecords() {
+  const rows = state.records;
+  if (!rows.length) return { windows: [], stalls: [], t0: 0, t1: 1 };
+  const t1 = rows[rows.length - 1].t;
+  const range = Number($("range").value);
+  const t0 = range ? Math.max(rows[0].t, t1 - range) : rows[0].t;
+  const inRange = rows.filter(r => r.t >= t0 - 1);
+  return {
+    windows: inRange.filter(r => r.type === "window"),
+    stalls: inRange.filter(r => r.type === "stall"),
+    t0, t1: Math.max(t1, t0 + 10),
+  };
+}
+
+// Four gridline steps of a round size (1, 2 or 5 times a power of ten).
+function niceMax(value) {
+  if (!(value > 0)) return 4;
+  const raw = value / 4, exponent = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map(m => m * exponent).find(v => v >= raw);
+  return step * 4;
+}
+
+function geometry(chart) {
+  const canvas = chart.canvas, ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { ctx, width, height, left: 44, right: 12, top: 8, bottom: 22 };
+}
+
+function drawChart(chart, view) {
+  const g = geometry(chart), ctx = g.ctx;
+  const meta = currentMeta();
+  ctx.clearRect(0, 0, g.width, g.height);
+  const plotW = g.width - g.left - g.right, plotH = g.height - g.top - g.bottom;
+  const x = t => g.left + (t - view.t0) / (view.t1 - view.t0) * plotW;
+  chart.x = x; chart.g = g; chart.view = view;
+
+  // Y scale: stacked charts sum their parts.
+  let maxValue = 0;
+  for (const r of view.windows) {
+    if (chart.stacked) {
+      maxValue = Math.max(maxValue, chart.series.reduce((sum, s) => sum + (r[s.key] || 0), 0));
+    } else {
+      for (const s of chart.series) if (typeof r[s.key] === "number") maxValue = Math.max(maxValue, r[s.key]);
+    }
+  }
+  const reference = chart.reference ? chart.reference(meta) : null;
+  if (reference) maxValue = Math.max(maxValue, reference.value * 1.15);
+  const yMax = chart.fixedMax || niceMax(maxValue * 1.05);
+  const y = v => g.top + plotH - Math.min(v, yMax) / yMax * plotH;
+  chart.y = y;
+
+  // Gridlines and Y ticks.
+  ctx.font = "11px system-ui, -apple-system, 'Segoe UI', sans-serif";
+  ctx.fillStyle = css("--text-secondary");
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i <= 4; i++) {
+    const value = yMax * i / 4, py = Math.round(y(value)) + 0.5;
+    ctx.strokeStyle = i === 0 ? css("--axis") : css("--grid");
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(g.left, py); ctx.lineTo(g.width - g.right, py); ctx.stroke();
+    ctx.fillText(fmt(value, yMax < 4 ? 1 : 0), g.left - 6, py);
+  }
+  // X ticks.
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  const span = view.t1 - view.t0;
+  const step = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => span / s <= 6) || 7200;
+  for (let t = Math.ceil(view.t0 / step) * step; t <= view.t1; t += step) {
+    const label = new Date(t * 1000).toLocaleTimeString("es", step < 60 ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+    ctx.fillText(label, x(t), g.height - g.bottom + 6);
+  }
+
+  // Stalls: no video between (t - stalled_s) and t.
+  ctx.fillStyle = css("--critical");
+  ctx.globalAlpha = 0.14;
+  for (const s of view.stalls) {
+    const a = x(s.t - (s.stalled_s || 1)), b = x(s.t);
+    ctx.fillRect(Math.max(g.left, a), g.top, Math.max(1, b - Math.max(g.left, a)), plotH);
+  }
+  ctx.globalAlpha = 1;
+
+  // Points split where data is missing for more than 3 s.
+  const segments = [];
+  let current = [];
+  for (const r of view.windows) {
+    if (current.length && r.t - current[current.length - 1].t > 3) { segments.push(current); current = []; }
+    current.push(r);
+  }
+  if (current.length) segments.push(current);
+
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (chart.stacked) {
+    for (const seg of segments) {
+      const base = seg.map(() => 0);
+      chart.series.forEach((series, i) => {
+        const top = seg.map((r, j) => base[j] + (r[series.key] || 0));
+        ctx.beginPath();
+        seg.forEach((r, j) => j ? ctx.lineTo(x(r.t), y(top[j])) : ctx.moveTo(x(r.t), y(top[j])));
+        for (let j = seg.length - 1; j >= 0; j--) ctx.lineTo(x(seg[j].t), y(base[j]));
+        ctx.closePath();
+        ctx.fillStyle = css(`--series-${i + 1}`);
+        ctx.fill();
+        // 2px surface gap between stacked bands.
+        ctx.beginPath();
+        seg.forEach((r, j) => j ? ctx.lineTo(x(r.t), y(top[j])) : ctx.moveTo(x(r.t), y(top[j])));
+        ctx.strokeStyle = css("--surface-1");
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        top.forEach((v, j) => base[j] = v);
+      });
+    }
+  } else {
+    chart.series.forEach((series, i) => {
+      ctx.strokeStyle = css(`--series-${i + 1}`);
+      ctx.lineWidth = 2;
+      for (const seg of segments) {
+        const points = seg.filter(r => typeof r[series.key] === "number");
+        if (!points.length) continue;
+        ctx.beginPath();
+        points.forEach((r, j) => j ? ctx.lineTo(x(r.t), y(r[series.key])) : ctx.moveTo(x(r.t), y(r[series.key])));
+        ctx.stroke();
+      }
+    });
+  }
+
+  if (reference) {
+    const py = Math.round(y(reference.value)) + 0.5;
+    ctx.strokeStyle = css("--text-secondary");
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(g.left, py); ctx.lineTo(g.width - g.right, py); ctx.stroke();
+    ctx.fillStyle = css("--text-secondary");
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(reference.label, g.width - g.right - 2, py - 3);
+  }
+
+  if (!view.windows.length) {
+    ctx.fillStyle = css("--text-secondary");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Sin datos en este intervalo", g.left + plotW / 2, g.top + plotH / 2);
+  }
+
+  // Crosshair shared by every chart.
+  if (state.hoverT != null && state.hoverT >= view.t0 && state.hoverT <= view.t1) {
+    const px = Math.round(x(state.hoverT)) + 0.5;
+    ctx.strokeStyle = css("--text-secondary");
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(px, g.top); ctx.lineTo(px, g.top + plotH); ctx.stroke();
+    const record = nearest(view.windows, state.hoverT);
+    if (record && !chart.stacked) {
+      chart.series.forEach((series, i) => {
+        if (typeof record[series.key] !== "number") return;
+        const py = y(record[series.key]);
+        ctx.beginPath(); ctx.arc(x(record.t), py, 4, 0, Math.PI * 2);
+        ctx.fillStyle = css(`--series-${i + 1}`); ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
+      });
+    }
+  }
+  updateTooltip(chart, view);
+}
+
+function nearest(rows, t) {
+  let best = null;
+  for (const r of rows) if (!best || Math.abs(r.t - t) < Math.abs(best.t - t)) best = r;
+  return best && Math.abs(best.t - t) < 3 ? best : null;
+}
+
+function hover(chart, event) {
+  if (!chart.x || !chart.view) return;
+  const rect = chart.canvas.getBoundingClientRect();
+  const px = event.clientX - rect.left;
+  const g = chart.g, view = chart.view;
+  const t = view.t0 + (px - g.left) / (g.width - g.left - g.right) * (view.t1 - view.t0);
+  const record = nearest(view.windows, t);
+  state.hoverT = record ? record.t : t;
+  state.hoverChart = chart.id;
+  state.hoverPx = { x: px, y: event.clientY - rect.top };
+  drawAll();
+}
+
+function updateTooltip(chart, view) {
+  const tip = chart.tooltip;
+  if (state.hoverChart !== chart.id || state.hoverT == null) { tip.hidden = true; return; }
+  const record = nearest(view.windows, state.hoverT);
+  const stall = view.stalls.find(s => state.hoverT >= s.t - (s.stalled_s || 1) && state.hoverT <= s.t);
+  tip.replaceChildren();
+  const time = document.createElement("div");
+  time.className = "time";
+  time.textContent = clock(state.hoverT);
+  tip.append(time);
+  if (record) {
+    const rows = chart.stacked ? [...chart.series].reverse() : chart.series;
+    rows.forEach(series => {
+      const i = chart.series.indexOf(series);
+      const row = document.createElement("div");
+      row.className = "row";
+      const key = document.createElement("i");
+      key.className = "key-line";
+      key.style.background = `var(--series-${i + 1})`;
+      const value = document.createElement("strong");
+      value.textContent = `${fmt(record[series.key], chart.unit === "ms" ? 1 : 0)} ${chart.unit}`;
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = series.name;
+      row.append(key, value, name);
+      tip.append(row);
+    });
+    if (chart.stacked) {
+      const total = document.createElement("div");
+      total.className = "row";
+      const value = document.createElement("strong");
+      value.textContent = `${fmt(record.latency_ms)} ms`;
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = "Total estimado";
+      total.append(document.createElement("i"), value, name);
+      tip.append(total);
+    }
+  }
+  if (stall) {
+    const alert = document.createElement("div");
+    alert.className = "alert";
+    alert.textContent = `⚠ Sin video: ${fmt(stall.stalled_s)} s`;
+    tip.append(alert);
+  }
+  tip.hidden = false;
+  const cardRect = chart.card.getBoundingClientRect(), canvasRect = chart.canvas.getBoundingClientRect();
+  let left = canvasRect.left - cardRect.left + state.hoverPx.x + 14;
+  if (left + tip.offsetWidth > cardRect.width - 8) left = canvasRect.left - cardRect.left + state.hoverPx.x - tip.offsetWidth - 14;
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${canvasRect.top - cardRect.top + 8}px`;
+}
+
+// ---------- tiles and table ----------
+
+function tile(label, value, sub) {
+  const el = document.createElement("div");
+  el.className = "tile";
+  const a = document.createElement("div"); a.className = "label"; a.textContent = label;
+  const b = document.createElement("div"); b.className = "value"; b.textContent = value;
+  const c = document.createElement("div"); c.className = "sub"; c.textContent = sub;
+  el.append(a, b, c);
+  return el;
+}
+
+function drawTiles(view) {
+  const w = view.windows, meta = currentMeta();
+  const minutes = w.length / 60;
+  const target = meta && meta.stream ? meta.stream.fps : null;
+  const frames = nums(w, "frames").reduce((a, b) => a + b, 0), dropped = nums(w, "dropped").reduce((a, b) => a + b, 0);
+  const hitches = nums(w, "gap_max_ms").filter(v => v > 50).length;
+  const pingIpad = nums(w, "ping_ipad_max"), pingRouter = nums(w, "ping_router_max");
+  const moving = nums(w, "pointer_hz").filter(v => v > 0);
+  $("tiles").replaceChildren(
+    tile("Latencia estimada (mediana)", `${fmt(percentile(nums(w, "latency_ms"), 50))} ms`, `p95 ${fmt(percentile(nums(w, "latency_ms"), 95))} ms`),
+    tile("Tirones por minuto", minutes ? fmt(hitches / minutes) : "—", "huecos de más de 50 ms"),
+    tile("FPS medios", fmt(mean(nums(w, "fps")), 0), target ? `objetivo ${target}` : ""),
+    tile("Cuadros perdidos", frames ? `${fmt(100 * dropped / frames, 2)} %` : "—", `${fmt(dropped, 0)} de ${fmt(frames, 0)}`),
+    tile("Ping al iPad (peor, p95)", pingIpad.length ? `${fmt(percentile(pingIpad, 95), 0)} ms` : "—", pingRouter.length ? `router ${fmt(percentile(pingRouter, 95), 0)} ms` : "sin medición"),
+    tile("Bitrate medio", `${fmt(mean(nums(w, "mbps")))} Mbps`, meta && meta.stream ? `límite ${fmt(meta.stream.bitrate_kbps / 1000, 0)}` : ""),
+    tile("NVENC (p95)", `${fmt(percentile(nums(w, "enc"), 95), 0)} %`, `GPU ${fmt(percentile(nums(w, "gpu"), 95), 0)} %`),
+    tile("Puntero en movimiento", `${fmt(percentile(moving, 50), 0)} Hz`, "mediana"),
+  );
+}
+
+function drawTable(view) {
+  if ($("tableWrap").hidden) return;
+  const columns = [
+    ["Hora", r => clock(r.t)], ["Latencia", r => fmt(r.latency_ms)], ["PC", r => fmt(r.host_ms)],
+    ["Red", r => fmt(r.network_ms)], ["Recepción", r => fmt(r.receive_ms)], ["Cola", r => fmt(r.queue_submit_ms)],
+    ["Refresco", r => fmt(r.display_ms)], ["FPS", r => fmt(r.fps, 0)], ["Hueco máx", r => fmt(r.gap_max_ms, 0)],
+    ["RTT", r => fmt(r.rtt_ms, 0)], ["Ping iPad", r => fmt(r.ping_ipad_max, 0)], ["Ping router", r => fmt(r.ping_router_max, 0)],
+    ["Mbps", r => fmt(r.mbps)], ["Perdidos", r => fmt(r.dropped, 0)], ["NVENC %", r => fmt(r.enc, 0)],
+  ];
+  const head = document.createElement("tr");
+  for (const [name] of columns) { const th = document.createElement("th"); th.textContent = name; head.append(th); }
+  const rows = [head];
+  for (const r of view.windows.slice(-300).reverse()) {
+    const tr = document.createElement("tr");
+    for (const [, get] of columns) { const td = document.createElement("td"); td.textContent = get(r); tr.append(td); }
+    rows.push(tr);
+  }
+  $("table").replaceChildren(...rows);
+}
+
+function drawAll() {
+  const view = visibleRecords();
+  for (const chart of CHARTS) drawChart(chart, view);
+  drawTiles(view);
+  drawTable(view);
+}
+
+// ---------- data ----------
+
+function currentMeta() { return state.sessions.find(s => s.session === state.session) || null; }
+
+function sessionLabel(s) {
+  const start = new Date((s.start || 0) * 1000);
+  const st = s.stream || {};
+  const minutes = Math.max(0, ((s.last || s.start) - s.start) / 60);
+  const live = !s.ended && Date.now() / 1000 - (s.last || 0) < 10;
+  return `${start.toLocaleDateString("es", { day: "2-digit", month: "2-digit" })} ${start.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}` +
+         ` · ${st.width}×${st.height}@${st.fps} ${st.codec || ""} · ${fmt(minutes, 0)} min${live ? " · en vivo" : ""}`;
+}
+
+async function loadSessions() {
+  const response = await fetch("/api/sessions", { cache: "no-store" });
+  state.sessions = await response.json();
+  const select = $("session");
+  const previous = state.session;
+  select.replaceChildren(...state.sessions.map(s => {
+    const option = document.createElement("option");
+    option.value = s.session;
+    option.textContent = sessionLabel(s);
+    return option;
+  }));
+  if (state.follow && state.sessions.length) state.session = state.sessions[0].session;
+  if (state.session) select.value = state.session;
+  if (state.session !== previous) { state.records = []; state.lastSeq = -1; }
+}
+
+async function loadRecords() {
+  if (!state.session) return;
+  const response = await fetch(`/api/records?session=${encodeURIComponent(state.session)}&after=${state.lastSeq}`, { cache: "no-store" });
+  if (!response.ok) return;
+  const rows = await response.json();
+  if (rows.length) {
+    state.records.push(...rows);
+    state.lastSeq = Math.max(state.lastSeq, ...rows.map(r => r.seq || 0));
+  }
+}
+
+function updateStatus() {
+  const meta = currentMeta();
+  if (!meta) { $("status").textContent = "Todavía no hay sesiones registradas. Activá Send Stats to PC en Sunlink."; return; }
+  const age = Date.now() / 1000 - (meta.last || 0);
+  $("status").textContent = !meta.ended && age < 5 ? `● En vivo · ${meta.client && meta.client.device ? meta.client.device : "iPad"}`
+    : `Última actualización ${clock(meta.last || 0)}${meta.ended ? " · sesión terminada" : ""}`;
+}
+
+let tick = 0;
+async function poll() {
+  try {
+    if (tick % 5 === 0 || !state.sessions.length) await loadSessions();
+    await loadRecords();
+    updateStatus();
+    drawAll();
+  } catch (error) {
+    $("status").textContent = "Sin conexión con el registrador";
+  }
+  tick++;
+  setTimeout(poll, 1000);
+}
+
+$("session").addEventListener("change", e => {
+  state.session = e.target.value;
+  state.follow = state.sessions.length && state.session === state.sessions[0].session;
+  state.records = []; state.lastSeq = -1;
+  $("charts").classList.add("loading");
+  loadRecords().then(() => { $("charts").classList.remove("loading"); drawAll(); });
+});
+$("range").addEventListener("change", () => drawAll());
+// A tap outside the charts clears the crosshair (touch screens never send pointerleave).
+document.addEventListener("pointerdown", e => {
+  if (e.target.tagName !== "CANVAS" && state.hoverT != null) { state.hoverT = null; state.hoverChart = null; drawAll(); }
+});
+$("tableToggle").addEventListener("click", () => {
+  const wrap = $("tableWrap");
+  wrap.hidden = !wrap.hidden;
+  $("tableToggle").textContent = wrap.hidden ? "Ver tabla" : "Ocultar tabla";
+  drawAll();
+});
+
+buildCharts();
+poll();
+</script>
+</body>
+</html>
