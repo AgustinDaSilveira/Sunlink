@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Intel macOS 26 has the same default Xcode (26.6) as macos-latest. Hosted arm64 macOS
+    # runners were repeatedly unavailable in December 2026 (jobs never acquired a runner).
+    runs-on: macos-26-intel
     timeout-minutes: 35
 
     steps:
