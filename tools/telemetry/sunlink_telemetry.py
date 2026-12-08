@@ -43,6 +43,7 @@ PING_INTERVAL = 0.02        # seconds between pings to each target
 PING_SPIKE_MS = 30.0        # a ping slower than this counts as a spike
 STORE_DAYS = 7              # days of history the dashboard keeps in memory
 STUTTER_GAP_MS = 50.0       # a frame gap above this is a visible hitch
+HOST_SPIKE_MS = 30.0        # a host processing latency above this is a pause on the PC
 SCHEMA = 2
 # Schema 1 counted repeated frames as late by the network; those two fields are ignored.
 BIASED_IN_SCHEMA_1 = ("late_frames", "extra_delay_max_ms")
@@ -66,6 +67,44 @@ def default_dir():
 # PC-side sampling
 
 
+def end_with_this_process(process):
+    """On Windows, puts a child process in a job that is killed when this process exits,
+    even if it is killed abruptly (for example when the scheduled task is restarted).
+    Returns the job handle, which must stay referenced; None elsewhere or on failure."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BasicLimits), ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    kernel32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    limits = ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)) or \
+            not kernel32.AssignProcessToJobObject(job, int(process._handle)):
+        kernel32.CloseHandle(job)
+        return None
+    return job
+
+
 class HostSampler:
     """Samples NVIDIA GPU and system CPU load once per second while sessions are active."""
 
@@ -76,6 +115,7 @@ class HostSampler:
         self.running = False
         self.last_demand = 0.0
         self.process = None
+        self.job = None
 
     def demand(self):
         """Called for every datagram; starts sampling if needed."""
@@ -106,6 +146,7 @@ class HostSampler:
         try:
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                             text=True, creationflags=flags)
+            self.job = end_with_this_process(self.process)
         except OSError:
             self.process = None
         try:
@@ -131,6 +172,10 @@ class HostSampler:
                 self.process.kill()
                 self.process.wait()
             self.process = None
+            if self.job:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self.job))
+            self.job = None
             self.running = False
 
     def _cpu_loop(self):
@@ -588,6 +633,18 @@ def steady_start(records):
     return start
 
 
+def host_spikes(windows):
+    """Seconds whose slowest frame spent over HOST_SPIKE_MS on the PC, per minute, and the
+    median time between them (a steady period points to a timer on the PC)."""
+    with_host = [r for r in windows if isinstance(r.get("host_max_ms"), (int, float))]
+    if not with_host:
+        return None, None
+    times = [r.get("recv_t", r.get("t", 0)) for r in with_host if r["host_max_ms"] > HOST_SPIKE_MS]
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b - a > 1.5)
+    period = gaps[len(gaps) // 2] if len(gaps) >= 3 else None
+    return len(times) / (len(with_host) / 60.0), period
+
+
 def summarise(session, all_records):
     start = steady_start(all_records)
     startup = all_records[:start]
@@ -665,6 +722,7 @@ def summarise(session, all_records):
                          if numbers(windows, "late_frames") else None),
         "extra_delay": numbers(windows, "extra_delay_max_ms"),
         "host_gap": numbers(windows, "host_gap_max_ms"),
+        "host_spikes": host_spikes(windows),
         "ping_ipad_max": ping_values("ipad", "max"),
         "ping_ipad_spikes_per_min": (sum(ping_values("ipad", "spikes")) / (len(ping_values("ipad", "spikes")) / 60.0)
                                      if ping_values("ipad", "spikes") else None),
@@ -713,6 +771,14 @@ def advice(s):
     if rtt95 is not None and (rtt95 > 10 or (var95 or 0) > 5):
         tips.append(f"RTT p95 {rtt95:.0f} ms (variance p95 {fmt(var95, 0)} ms): the Wi-Fi link adds delay; "
                     "check interference, band and distance.")
+    spikes_per_min, period = s["host_spikes"]
+    if spikes_per_min and spikes_per_min > 2:
+        every = f", about every {period:.0f} s" if period else ""
+        tips.append(f"The PC paused frames for over {HOST_SPIKE_MS:.0f} ms {spikes_per_min:.1f} times per minute{every}: "
+                    "the delay is between capture and sending (Sunshine conversion or encoding), not the network. "
+                    "With an NVIDIA GPU, a pause every 12 s came from Sunshine's realtime GPU priority: "
+                    "turn off \"Use realtime priority in hardware accelerated gpu scheduling\" (nvenc_realtime_hags) "
+                    "with HAGS on, which drops to high priority.")
     if host95 is not None and host95 > 8:
         tips.append(f"Host capture+encode p95 {host95:.1f} ms: use a faster NVENC preset in Sunshine "
                     "or a lighter codec/resolution.")
@@ -816,6 +882,10 @@ def report(args):
                    f"host capture gap p95 {fmt(percentile(s['host_gap'], 95))} ms; worst gap p95 "
                    f"{fmt(percentile(s['gap'], 95))} ms, max {fmt(max(s['gap'], default=None))} ms; "
                    f"key frames {fmt(s['idr_per_min'], 1)}/min.")
+        spikes_per_min, period = s["host_spikes"]
+        if spikes_per_min is not None:
+            out.append(f"- PC pauses (host latency over {HOST_SPIKE_MS:.0f} ms): {fmt(spikes_per_min, 1)}/min"
+                       + (f", median interval {period:.1f} s." if period else "."))
         out.append(f"- Network: RTT p50 {fmt(percentile(s['rtt'], 50), 0)} ms, p95 {fmt(percentile(s['rtt'], 95), 0)} ms, "
                    f"variance p95 {fmt(percentile(s['rtt_var'], 95), 0)} ms; lost frames {fmt(s['loss_pct'], 3)} %; "
                    f"stalls {s['stalls']} ({s['stall_s']:.1f} s); bitrate mean {fmt(mean(s['mbps']))} Mbps, "

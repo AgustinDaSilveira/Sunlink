@@ -19,9 +19,9 @@
 - (void) stopStream;
 
 // Live performance meter. displayPixels is the size of the stream view in device pixels.
-// inputSummary is an optional line describing pointer input. Returns nil until the first
-// complete one-second statistics window is available.
-- (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary;
+// inputSummary is an optional line describing pointer input (full meter only). compact
+// returns a single line. Returns nil until the first complete one-second statistics window.
+- (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary compact:(BOOL)compact;
 
 // Telemetry for long-term analysis. Call on the main thread about twice per second: each
 // new statistics window, or a stall after two seconds without one, is sent as a JSON

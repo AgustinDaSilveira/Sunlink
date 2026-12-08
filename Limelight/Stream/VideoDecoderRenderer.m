@@ -9,6 +9,8 @@
 #import "VideoDecoderRenderer.h"
 #import "StreamView.h"
 
+#import <VideoToolbox/VideoToolbox.h>
+
 #include <libavcodec/avcodec.h>
 #include <libavcodec/cbs.h>
 #include <libavcodec/cbs_av1.h>
@@ -170,6 +172,59 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 
 #define NALU_START_PREFIX_SIZE 3
 #define NAL_LENGTH_PREFIX_SIZE 4
+
+// Parameter sets of a 256x256 HEVC RExt 4:4:4 8-bit stream (one frame from NVENC), used only
+// to ask VideoToolbox whether a hardware decoder accepts that profile.
+static const uint8_t kProbe444VPS[] = {
+    0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00,
+    0x9e, 0x08, 0x00, 0x00, 0x03, 0x00, 0x00, 0x3f, 0x95, 0x40, 0x90
+};
+static const uint8_t kProbe444SPS[] = {
+    0x42, 0x01, 0x01, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00, 0x9e, 0x08, 0x00,
+    0x00, 0x03, 0x00, 0x00, 0x3f, 0x90, 0x01, 0x01, 0x00, 0x80, 0xb2, 0xca,
+    0xa9, 0x48, 0x42, 0x32, 0x2f, 0xe8, 0x60, 0x20, 0x20, 0x00, 0x00, 0x03,
+    0x00, 0x20, 0x00, 0x00, 0x03, 0x03, 0xcc, 0x00, 0xbb, 0xca, 0x20, 0x00,
+    0x24, 0x9f, 0x00, 0x00, 0x1e, 0x84, 0x80, 0x80
+};
+static const uint8_t kProbe444PPS[] = {
+    0x44, 0x01, 0xc0, 0xad, 0xc6, 0x0c, 0x03, 0x32, 0x40
+};
+
++ (BOOL)supportsHardwareHEVC444
+{
+    static BOOL supported = NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (!VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
+            return;
+        }
+        // Without this key VideoToolbox may fall back to a software decoder, which cannot
+        // keep up with a full-screen stream.
+        if (@available(iOS 17.0, tvOS 17.0, *)) {
+            const uint8_t* sets[] = {kProbe444VPS, kProbe444SPS, kProbe444PPS};
+            const size_t sizes[] = {sizeof(kProbe444VPS), sizeof(kProbe444SPS), sizeof(kProbe444PPS)};
+            CMVideoFormatDescriptionRef format = NULL;
+            OSStatus status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(kCFAllocatorDefault, 3, sets, sizes,
+                                                                                  NAL_LENGTH_PREFIX_SIZE, NULL, &format);
+            if (status != noErr || format == NULL) {
+                Log(LOG_W, @"HEVC 4:4:4 probe: format description failed: %d", (int)status);
+                return;
+            }
+            NSDictionary* specification = @{(__bridge NSString*)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
+            VTDecompressionSessionRef session = NULL;
+            status = VTDecompressionSessionCreate(kCFAllocatorDefault, format, (__bridge CFDictionaryRef)specification,
+                                                  NULL, NULL, &session);
+            if (status == noErr && session != NULL) {
+                supported = YES;
+                VTDecompressionSessionInvalidate(session);
+                CFRelease(session);
+            }
+            CFRelease(format);
+            Log(LOG_I, @"HEVC 4:4:4 hardware decode: %@ (%d)", supported ? @"available" : @"unavailable", (int)status);
+        }
+    });
+    return supported;
+}
 
 - (void)updateAnnexBBufferForRange:(CMBlockBufferRef)frameBuffer dataBlock:(CMBlockBufferRef)dataBuffer offset:(int)offset length:(int)nalLength
 {

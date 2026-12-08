@@ -486,11 +486,14 @@
 
 - (void)updateStatsOverlay {
     NSString *inputSummary = nil;
+    BOOL compact = NO;
 #if !TARGET_OS_TV
     inputSummary = [_streamView performanceInputSummary];
+    compact = _mouseSettings.meterStyle == PerformanceMeterStyleCompact;
 #endif
     NSAttributedString *text = [_streamMan performanceMeterTextWithDisplayPixels:[_streamView videoContentPixelSize]
-                                                                           input:inputSummary];
+                                                                           input:inputSummary
+                                                                         compact:compact];
     [self showPerformanceMeterText:text];
 }
 
@@ -985,6 +988,10 @@
     [_controllerSupport applyMouseSettings:_mouseSettings];
     [self updateRemoteCursorCapture];
     [self updatePerformanceMeter];
+    if (_statsUpdateTimer != nil) {
+        // Show a change of meter style at once instead of on the next tick.
+        [self updateStatsOverlay];
+    }
     if (@available(iOS 14.0, *)) {
         [self setNeedsUpdateOfPrefersPointerLocked];
     }
@@ -1162,7 +1169,7 @@
         command.discoverabilityTitle = @"Mouse Input Mode";
         UIKeyCommand *meter = [UIKeyCommand keyCommandWithInput:@"p" modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
                                                          action:@selector(togglePerformanceMeter)];
-        meter.discoverabilityTitle = @"Performance Meter";
+        meter.discoverabilityTitle = @"Performance Meter (Off, Compact, Full)";
         if (@available(iOS 15.0, *)) {
             command.wantsPriorityOverSystemBehavior = YES;
             meter.wantsPriorityOverSystemBehavior = YES;
@@ -1172,13 +1179,24 @@
     return [super keyCommands];
 }
 
+// Cycles off → compact → full → off.
 - (void)togglePerformanceMeter {
-    BOOL show = ![self performanceMeterEnabled];
     MouseInputSettings *settings = [MouseInputSettings load];
-    settings.performanceMeter = show;
+    if (![self performanceMeterEnabled]) {
+        settings.performanceMeter = YES;
+        settings.meterStyle = PerformanceMeterStyleCompact;
+        _meterDismissed = NO;
+    }
+    else if (settings.meterStyle == PerformanceMeterStyleCompact) {
+        settings.performanceMeter = YES;
+        settings.meterStyle = PerformanceMeterStyleFull;
+    }
+    else {
+        settings.performanceMeter = NO;
+        // Hiding also overrides the Statistics Overlay setting for the rest of this stream.
+        _meterDismissed = YES;
+    }
     [settings save];
-    // Hiding also overrides the Statistics Overlay setting for the rest of this stream.
-    _meterDismissed = !show;
     [self applyMouseSettings];
 }
 

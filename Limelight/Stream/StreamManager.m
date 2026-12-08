@@ -271,7 +271,7 @@ static id TelemetryNumber(double value, int decimals) {
            (_config.useFramePacing ? @"frame pacing" : @"display-link decode");
 }
 
-- (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary {
+- (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary compact:(BOOL)compact {
     PerformanceSnapshot s;
     if (![self takePerformanceSnapshot:&s]) {
         return nil;
@@ -300,6 +300,29 @@ static id TelemetryNumber(double value, int decimals) {
                                                                      attributes:@{NSFontAttributeName: textFont,
                                                                                   NSForegroundColorAttributeName: color}]];
     };
+
+    if (compact) {
+        // One line: estimated latency, frame rate, RTT and bitrate. Losses, frames delayed by
+        // the network and pauses on the PC appear only while they happen. The frame rate stays
+        // neutral below the target because Sunshine sends fewer frames while the screen is still.
+        append([NSString stringWithFormat:@"≈%.1f ms", totalMs], totalMs < 20 ? good : (totalMs < 40 ? fair : poor), boldFont);
+        append([NSString stringWithFormat:@" · %.0f fps", receivedFps],
+               (_config.frameRate > 0 && receivedFps >= _config.frameRate * 0.95) ? good : plain, font);
+        if (hasRtt) {
+            append([NSString stringWithFormat:@" · RTT %u", rtt], rtt <= 10 ? good : (rtt <= 30 ? fair : poor), font);
+        }
+        append([NSString stringWithFormat:@" · %.0f Mbps", receivedMbps], plain, font);
+        if (lossPercent > 0) {
+            append([NSString stringWithFormat:@" · lost %.1f%%", lossPercent], lossPercent < 1 ? fair : poor, font);
+        }
+        if (s.lateFrames > 0) {
+            append([NSString stringWithFormat:@" · %d late", s.lateFrames], s.lateFrames < 3 ? fair : poor, font);
+        }
+        if (hasHostLatency && hostMaxMs > 30) {
+            append([NSString stringWithFormat:@" · PC %.0f ms", hostMaxMs], fair, font);
+        }
+        return text;
+    }
 
     NSString* pipeline = [self pipelineName];
     append(@"SUNLINK METER", plain, boldFont);

@@ -1,5 +1,6 @@
 #import "MouseSettingsViewController.h"
 #import "MouseInputSettings.h"
+#import "VideoDecoderRenderer.h"
 
 @implementation MouseSettingsViewController {
     MouseInputSettings *_settings;
@@ -224,9 +225,17 @@
     performance.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     [_rows addArrangedSubview:performance];
     [self addSwitch:@"Performance Meter" key:@"performanceMeter" rebuild:NO];
-    [self addLabel:@"Live video, network, latency and pointer figures. Shortcut: ⌘⇧P."];
+    [self addChoice:@"Meter Style" key:@"meterStyle" options:@[@"Compact", @"Full"]];
+    [self addLabel:@"Compact shows latency, frame rate, RTT and bitrate on one line, plus losses or pauses when they happen. Full adds video, network, latency parts and pointer figures. ⌘⇧P cycles off, compact and full."];
     [self addSwitch:@"Immediate Video Decode" key:@"immediateVideo" rebuild:NO];
     [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. Applies to the next connection when Frame Pacing is off."];
+    if ([VideoDecoderRenderer supportsHardwareHEVC444]) {
+        [self addSwitch:@"Sharper Text (YUV 4:4:4)" key:@"fullChroma" rebuild:NO];
+        [self addLabel:@"Streams full colour resolution so coloured text and thin lines stay crisp. Needs HEVC (Automatic or HEVC codec) and uses more bitrate. Applies to the next connection."];
+    }
+    else {
+        [self addLabel:@"Sharper Text (YUV 4:4:4) is unavailable: this device does not decode HEVC 4:4:4 in hardware."];
+    }
     [self addSwitch:@"Warn About Unstable Wi-Fi" key:@"wifiWarning" rebuild:NO];
     [self addLabel:@"Shows a short notice when the network keeps delaying video frames, which usually means a weak Wi-Fi signal on the iPad."];
     [self addSwitch:@"Send Stats to PC" key:@"telemetry" rebuild:NO];

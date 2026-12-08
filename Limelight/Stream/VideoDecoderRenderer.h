@@ -18,6 +18,10 @@
 
 - (id)initWithView:(StreamView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing immediateSubmit:(BOOL)immediateSubmit;
 
+// YES when this device decodes HEVC RExt 4:4:4 (8-bit) in hardware. Probed once with a
+// built-in parameter set; needs iOS/tvOS 17 to rule out a software decoder.
++ (BOOL)supportsHardwareHEVC444;
+
 // YES when moonlight-common-c submits frames directly from its decoder thread.
 @property(nonatomic, readonly) BOOL immediateSubmit;
 // Refresh rate measured by the display link, in Hz. Zero until the first callback.

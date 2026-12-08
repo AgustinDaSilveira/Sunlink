@@ -12,6 +12,7 @@
 #import "HttpManager.h"
 #import "Connection.h"
 #import "StreamManager.h"
+#import "VideoDecoderRenderer.h"
 #import "Utils.h"
 #import "UIComputerView.h"
 #import "UIAppView.h"
@@ -705,6 +706,15 @@ static NSMutableSet* hostList;
     if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) && streamSettings.enableHdr &&
         VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) && (AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10) != 0) {
         _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
+    }
+#endif
+
+#if !TARGET_OS_TV
+    // Full colour resolution keeps coloured text crisp. Sunshine encodes it as HEVC RExt
+    // when its encoder supports it and otherwise falls back to 4:2:0.
+    if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_H265) && [MouseInputSettings load].fullChroma &&
+        [VideoDecoderRenderer supportsHardwareHEVC444]) {
+        _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265_REXT8_444;
     }
 #endif
 }

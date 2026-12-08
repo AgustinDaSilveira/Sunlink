@@ -37,8 +37,12 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     settings.invertScroll = ReadValue(values, @"invertScroll", NO, 0, 1);
     settings.diagnostics = ReadValue(values, @"diagnostics", NO, 0, 1);
     settings.performanceMeter = ReadValue(values, @"performanceMeter", NO, 0, 1);
+    settings.meterStyle = ReadValue(values, @"meterStyle", PerformanceMeterStyleCompact,
+                                    PerformanceMeterStyleCompact, PerformanceMeterStyleFull);
     // Off until the decoder-thread path has been tested on a device.
     settings.immediateVideo = ReadValue(values, @"immediateVideo", NO, 0, 1);
+    // Off until 4:4:4 decoding has been tested on a device.
+    settings.fullChroma = ReadValue(values, @"fullChroma", NO, 0, 1);
     settings.telemetry = ReadValue(values, @"telemetry", YES, 0, 1);
     settings.wifiWarning = ReadValue(values, @"wifiWarning", YES, 0, 1);
     return settings;
@@ -64,7 +68,9 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
         @"invertScroll": @(self.invertScroll),
         @"diagnostics": @(self.diagnostics),
         @"performanceMeter": @(self.performanceMeter),
+        @"meterStyle": @(self.meterStyle),
         @"immediateVideo": @(self.immediateVideo),
+        @"fullChroma": @(self.fullChroma),
         @"telemetry": @(self.telemetry),
         @"wifiWarning": @(self.wifiWarning)
     } forKey:MouseSettingsKey];
