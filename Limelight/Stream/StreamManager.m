@@ -17,6 +17,8 @@
 #import "HttpRequest.h"
 #import "IdManager.h"
 
+#import <VideoToolbox/VideoToolbox.h>
+
 #include <Limelight.h>
 
 #include <sys/socket.h>
@@ -44,6 +46,9 @@ typedef struct {
     double queueMs, queueMaxMs;
     double submitMs, submitMaxMs;
     double gapMaxMs;
+    int lateFrames;
+    double extraDelayMaxMs;
+    double hostGapMaxMs;
     BOOL hasRtt;
     uint32_t rtt, rttVariance;
     double networkMs;
@@ -78,6 +83,11 @@ static id TelemetryNumber(double value, int decimals) {
     double _telemetryWindowEnd;
     CFTimeInterval _telemetryLastWindow;
     CFTimeInterval _telemetryLastStall;
+
+    // Network-delayed frames in the last ten statistics windows, for the Wi-Fi warning.
+    int _recentLate[10];
+    int _recentLateIndex;
+    double _recentLateWindowEnd;
 }
 
 - (id) initWithConfig:(StreamConfiguration*)config renderView:(StreamView*)view connectionCallbacks:(id<ConnectionCallbacks>)callbacks {
@@ -239,6 +249,9 @@ static id TelemetryNumber(double value, int decimals) {
     s->submitMs = stats->submittedFrames > 0 ? stats->totalSubmitTimeUs / (double)stats->submittedFrames / 1000.0 : 0;
     s->submitMaxMs = stats->maxSubmitTimeUs / 1000.0;
     s->gapMaxMs = stats->maxFrameGapUs / 1000.0;
+    s->lateFrames = stats->lateFrames;
+    s->extraDelayMaxMs = stats->maxExtraDelayUs / 1000.0;
+    s->hostGapMaxMs = stats->maxHostGapUs / 1000.0;
 
     s->hasRtt = LiGetEstimatedRttInfo(&s->rtt, &s->rttVariance);
     s->networkMs = s->hasRtt ? s->rtt / 2.0 : 0;
@@ -295,7 +308,13 @@ static id TelemetryNumber(double value, int decimals) {
     BOOL scaled = displayPixels.width > 0 && displayPixels.height > 0 &&
                   (fabs(displayPixels.width - _config.width) > 1 || fabs(displayPixels.height - _config.height) > 1);
     append(@"Video    ", muted, font);
-    append([NSString stringWithFormat:@"%d×%d %@", _config.width, _config.height, [_connection getActiveCodecName]], plain, font);
+    NSString* codec = [_connection getActiveCodecName];
+    append([NSString stringWithFormat:@"%d×%d %@", _config.width, _config.height, codec], plain, font);
+    // H.264 needs a full key frame to recover from every loss and looks softer at the
+    // same bitrate; HEVC and AV1 recover by invalidating reference frames instead.
+    if ([codec hasPrefix:@"H.264"] && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
+        append(@" (try HEVC)", fair, font);
+    }
     if (displayPixels.width > 0) {
         append([NSString stringWithFormat:@" → %.0f×%.0f px", displayPixels.width, displayPixels.height],
                scaled ? fair : good, font);
@@ -312,7 +331,7 @@ static id TelemetryNumber(double value, int decimals) {
            fpsRatio >= 0.95 ? good : (fpsRatio >= 0.8 ? fair : poor), font);
     append([NSString stringWithFormat:@" · panel %.0f Hz", refreshHz],
            refreshHz + 1 >= _config.frameRate ? plain : fair, font);
-    append([NSString stringWithFormat:@" · max gap %.1f ms\n", gapMaxMs],
+    append([NSString stringWithFormat:@" · max gap %.1f ms (host %.1f)\n", gapMaxMs, s.hostGapMaxMs],
            (_config.frameRate > 0 && gapMaxMs > 2500.0 / _config.frameRate) ? fair : plain, font);
 
     // Bitrate
@@ -330,8 +349,10 @@ static id TelemetryNumber(double value, int decimals) {
     else {
         append(@"RTT n/a", muted, font);
     }
-    append([NSString stringWithFormat:@" · lost frames %.2f%%\n", lossPercent],
+    append([NSString stringWithFormat:@" · lost frames %.2f%%", lossPercent],
            lossPercent == 0 ? good : (lossPercent < 1 ? fair : poor), font);
+    append([NSString stringWithFormat:@" · late frames %d (max +%.0f ms)\n", s.lateFrames, s.extraDelayMaxMs],
+           s.lateFrames == 0 ? good : (s.lateFrames < 3 ? fair : poor), font);
 
     // Latency
     append(@"Latency  ", muted, font);
@@ -495,6 +516,9 @@ static id TelemetryNumber(double value, int decimals) {
             @"submit_ms": TelemetryNumber(s.submitMs, 3),
             @"submit_max_ms": TelemetryNumber(s.submitMaxMs, 3),
             @"gap_max_ms": TelemetryNumber(s.gapMaxMs, 2),
+            @"host_gap_max_ms": TelemetryNumber(s.hostGapMaxMs, 2),
+            @"late_frames": @(s.lateFrames),
+            @"extra_delay_max_ms": TelemetryNumber(s.extraDelayMaxMs, 1),
             @"refresh_hz": TelemetryNumber(s.refreshHz, 1),
             @"display_ms": TelemetryNumber(s.displayMs, 2),
             @"latency_ms": TelemetryNumber(s.totalMs, 2)
@@ -524,6 +548,20 @@ static id TelemetryNumber(double value, int decimals) {
         record[@"input"] = input;
     }
     [self sendTelemetryRecord:record];
+}
+
+- (int) recentLateFrames {
+    video_stats_t stats;
+    if (_connection && [_connection getVideoStats:&stats] && stats.endTime != _recentLateWindowEnd) {
+        _recentLateWindowEnd = stats.endTime;
+        _recentLate[_recentLateIndex] = stats.lateFrames;
+        _recentLateIndex = (_recentLateIndex + 1) % 10;
+    }
+    int total = 0;
+    for (int i = 0; i < 10; i++) {
+        total += _recentLate[i];
+    }
+    return total;
 }
 
 - (void) finishTelemetryWithError:(int)errorCode {

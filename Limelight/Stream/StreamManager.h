@@ -27,6 +27,10 @@
 // new statistics window, or a stall after two seconds without one, is sent as a JSON
 // datagram to UDP port 48100 on the PC. input holds optional pointer figures.
 - (void) sendTelemetryWithDisplayPixels:(CGSize)displayPixels input:(NSDictionary*)input;
+// Frames delayed by the network in the last ten statistics windows (about ten seconds).
+// Call on the main thread about once per second.
+- (int) recentLateFrames;
+
 // Sends the closing record of the session. errorCode is 0 or the termination error.
 - (void) finishTelemetryWithError:(int)errorCode;
 

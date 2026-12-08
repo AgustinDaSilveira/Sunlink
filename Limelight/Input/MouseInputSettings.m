@@ -40,6 +40,7 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     // Off until the decoder-thread path has been tested on a device.
     settings.immediateVideo = ReadValue(values, @"immediateVideo", NO, 0, 1);
     settings.telemetry = ReadValue(values, @"telemetry", YES, 0, 1);
+    settings.wifiWarning = ReadValue(values, @"wifiWarning", YES, 0, 1);
     return settings;
 }
 
@@ -64,7 +65,8 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
         @"diagnostics": @(self.diagnostics),
         @"performanceMeter": @(self.performanceMeter),
         @"immediateVideo": @(self.immediateVideo),
-        @"telemetry": @(self.telemetry)
+        @"telemetry": @(self.telemetry),
+        @"wifiWarning": @(self.wifiWarning)
     } forKey:MouseSettingsKey];
 }
 

@@ -270,7 +270,8 @@ def compact(record):
     ipad, router = ping.get("ipad") or {}, ping.get("router") or {}
     out = {"seq": record.get("seq"), "t": record.get("recv_t", record.get("t")), "type": record.get("type")}
     for key in ("latency_ms", "host_ms", "network_ms", "receive_ms", "queue_ms", "submit_ms", "display_ms",
-                "fps", "gap_max_ms", "receive_max_ms", "queue_max_ms", "rtt_ms", "rtt_var_ms", "mbps",
+                "fps", "gap_max_ms", "host_gap_max_ms", "late_frames", "extra_delay_max_ms",
+                "receive_max_ms", "queue_max_ms", "rtt_ms", "rtt_var_ms", "mbps",
                 "loss_pct", "dropped", "frames", "idr", "refresh_hz", "stalled_s", "thermal", "error"):
         if key in record:
             out[key] = record[key]
@@ -649,6 +650,11 @@ def summarise(session, all_records):
         "gap": gaps,
         "stutters_per_min": (sum(1 for v in gaps if v > STUTTER_GAP_MS) / (len(windows) / 60.0)
                              if windows else None),
+        # Sunlink 23373e2+ compares each frame's arrival with its capture time on the host.
+        "late_per_min": (sum(numbers(windows, "late_frames")) / (len(numbers(windows, "late_frames")) / 60.0)
+                         if numbers(windows, "late_frames") else None),
+        "extra_delay": numbers(windows, "extra_delay_max_ms"),
+        "host_gap": numbers(windows, "host_gap_max_ms"),
         "ping_ipad_max": ping_values("ipad", "max"),
         "ping_ipad_spikes_per_min": (sum(ping_values("ipad", "spikes")) / (len(ping_values("ipad", "spikes")) / 60.0)
                                      if ping_values("ipad", "spikes") else None),
@@ -686,6 +692,9 @@ def advice(s):
     if ipad95 is not None and ipad95 > 40 and (router95 is None or router95 < 20):
         tips.append(f"Ping to the iPad reaches {ipad95:.0f} ms each second while the router stays fast: the iPad's "
                     "Wi-Fi link is weak or scanning; move closer to the router or keep it on 5/6 GHz.")
+    if s["late_per_min"] is not None and s["late_per_min"] > 3:
+        tips.append(f"The network delayed {s['late_per_min']:.0f} frames per minute by more than 40 ms: "
+                    "the Wi-Fi link (usually the iPad's) is pausing.")
     if s["stutters_per_min"] and s["stutters_per_min"] > 3:
         tips.append(f"{s['stutters_per_min']:.0f} hitches per minute (frame gaps over {STUTTER_GAP_MS:.0f} ms).")
     if s["loss_pct"] and s["loss_pct"] > 0.2 or s["stalls"]:
@@ -792,7 +801,9 @@ def report(args):
                    f"display {fmt(percentile(s['display_ms'], 50))}.")
         out.append(f"- Frames: mean {fmt(mean(s['fps']))} FPS, p5 {fmt(percentile(s['fps'], 5))}, "
                    f"{fmt(s['fps_low_pct'], 0)} % of seconds under 95 % of target; hitches (gap > "
-                   f"{STUTTER_GAP_MS:.0f} ms) {fmt(s['stutters_per_min'], 1)}/min; worst gap p95 "
+                   f"{STUTTER_GAP_MS:.0f} ms) {fmt(s['stutters_per_min'], 1)}/min; frames delayed by the network "
+                   f"over 40 ms {fmt(s['late_per_min'], 1)}/min (extra delay p95 {fmt(percentile(s['extra_delay'], 95))} ms); "
+                   f"host capture gap p95 {fmt(percentile(s['host_gap'], 95))} ms; worst gap p95 "
                    f"{fmt(percentile(s['gap'], 95))} ms, max {fmt(max(s['gap'], default=None))} ms; "
                    f"key frames {fmt(s['idr_per_min'], 1)}/min.")
         out.append(f"- Network: RTT p50 {fmt(percentile(s['rtt'], 50), 0)} ms, p95 {fmt(percentile(s['rtt'], 95), 0)} ms, "

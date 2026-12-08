@@ -129,8 +129,10 @@ const CHARTS = [
       { key: "queue_submit_ms", name: "Cola y envío al decodificador" },
       { key: "display_ms", name: "Espera del refresco" } ] },
   { id: "gaps", title: "Tirones", unit: "ms",
-    subtitle: "Mayor hueco entre dos cuadros en cada segundo (ms). Con la pantalla quieta ronda 17–20 ms",
-    series: [ { key: "gap_max_ms", name: "Hueco máximo" } ],
+    subtitle: "Peor hueco entre cuadros y peor retraso agregado por la red en cada segundo (ms). Con la pantalla quieta el hueco ronda 17–20 ms",
+    series: [
+      { key: "gap_max_ms", name: "Hueco máximo entre cuadros" },
+      { key: "extra_delay_max_ms", name: "Retraso extra de la red" } ],
     reference: () => ({ value: 50, label: "50 ms: tirón visible" }) },
   { id: "fps", title: "Cuadros por segundo", unit: "FPS",
     subtitle: "Cuadros recibidos por segundo. Bajan solos cuando la pantalla no cambia",
@@ -476,11 +478,14 @@ function drawTiles(view) {
   const target = meta && meta.stream ? meta.stream.fps : null;
   const frames = nums(w, "frames").reduce((a, b) => a + b, 0), dropped = nums(w, "dropped").reduce((a, b) => a + b, 0);
   const hitches = nums(w, "gap_max_ms").filter(v => v > 50).length;
+  const lateWindows = nums(w, "late_frames");
+  const late = lateWindows.reduce((a, b) => a + b, 0);
   const pingIpad = nums(w, "ping_ipad_max"), pingRouter = nums(w, "ping_router_max");
   const moving = nums(w, "pointer_hz").filter(v => v > 0);
   $("tiles").replaceChildren(
     tile("Latencia estimada (mediana)", `${fmt(percentile(nums(w, "latency_ms"), 50))} ms`, `p95 ${fmt(percentile(nums(w, "latency_ms"), 95))} ms`),
     tile("Tirones por minuto", minutes ? fmt(hitches / minutes) : "—", "huecos de más de 50 ms"),
+    tile("Retrasados por la red", lateWindows.length ? fmt(late / (lateWindows.length / 60)) : "—", "cuadros por minuto, más de 40 ms"),
     tile("FPS medios", fmt(mean(nums(w, "fps")), 0), target ? `objetivo ${target}` : ""),
     tile("Cuadros perdidos", frames ? `${fmt(100 * dropped / frames, 2)} %` : "—", `${fmt(dropped, 0)} de ${fmt(frames, 0)}`),
     tile("Ping al iPad (peor, p95)", pingIpad.length ? `${fmt(percentile(pingIpad, 95), 0)} ms` : "—", pingRouter.length ? `router ${fmt(percentile(pingRouter, 95), 0)} ms` : "sin medición"),
@@ -495,7 +500,8 @@ function drawTable(view) {
   const columns = [
     ["Hora", r => clock(r.t)], ["Latencia", r => fmt(r.latency_ms)], ["PC", r => fmt(r.host_ms)],
     ["Red", r => fmt(r.network_ms)], ["Recepción", r => fmt(r.receive_ms)], ["Cola", r => fmt(r.queue_submit_ms)],
-    ["Refresco", r => fmt(r.display_ms)], ["FPS", r => fmt(r.fps, 0)], ["Hueco máx", r => fmt(r.gap_max_ms, 0)],
+    ["Refresco", r => fmt(r.display_ms)], ["FPS", r => fmt(r.fps, 0)], ["Hueco máx", r => fmt(r.gap_max_ms, 0)], ["Retraso red", r => fmt(r.extra_delay_max_ms, 0)],
+    ["Retrasados", r => fmt(r.late_frames, 0)],
     ["RTT", r => fmt(r.rtt_ms, 0)], ["Ping iPad", r => fmt(r.ping_ipad_max, 0)], ["Ping router", r => fmt(r.ping_router_max, 0)],
     ["Mbps", r => fmt(r.mbps)], ["Perdidos", r => fmt(r.dropped, 0)], ["NVENC %", r => fmt(r.enc, 0)],
   ];

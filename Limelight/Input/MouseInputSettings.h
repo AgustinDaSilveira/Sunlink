@@ -37,6 +37,8 @@ typedef NS_ENUM(NSInteger, MouseCursorShape) {
 @property(nonatomic) BOOL immediateVideo;
 // Sends the meter figures to the PC once per statistics window (UDP port 48100).
 @property(nonatomic) BOOL telemetry;
+// Shows a short warning when the network keeps delaying frames (unstable Wi-Fi).
+@property(nonatomic) BOOL wifiWarning;
 
 + (instancetype)load;
 + (void)reset;

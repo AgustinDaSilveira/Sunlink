@@ -36,6 +36,16 @@ static OpusMSDecoder* opusDecoder;
 static id<ConnectionCallbacks> _callbacks;
 static int lastFrameNumber;
 static uint64_t lastEnqueueTimeUs;
+static uint64_t lastPresentationTimeUs;
+static int64_t transitBaselineUs;
+static bool haveTransitBaseline;
+static int64_t windowMinTransitUs;
+static bool windowHasTransit;
+
+// A frame this much slower than the fastest recent one counts as delayed by the network.
+#define LATE_FRAME_THRESHOLD_US 40000
+// A larger jump means the host restarted its capture clock; start a new baseline.
+#define TRANSIT_DISCONTINUITY_US 2000000
 static int activeVideoFormat;
 static video_stats_t currentVideoStats;
 static video_stats_t lastVideoStats;
@@ -68,6 +78,9 @@ int DrDecoderSetup(int videoFormat, int width, int height, int redrawRate, void*
     [renderer setupWithVideoFormat:videoFormat width:width height:height frameRate:redrawRate];
     lastFrameNumber = 0;
     lastEnqueueTimeUs = 0;
+    lastPresentationTimeUs = 0;
+    haveTransitBaseline = false;
+    windowHasTransit = false;
     activeVideoFormat = videoFormat;
     memset(&currentVideoStats, 0, sizeof(currentVideoStats));
     memset(&lastVideoStats, 0, sizeof(lastVideoStats));
@@ -199,6 +212,14 @@ static int SubmitDecodeUnit(PDECODE_UNIT decodeUnit, uint64_t submitTimeUs)
             
             memset(&currentVideoStats, 0, sizeof(currentVideoStats));
             currentVideoStats.startTime = now;
+
+            // The baseline follows the fastest frame of each window. It may rise by only
+            // 1 ms per window, so a window that is delayed throughout does not hide itself.
+            if (windowHasTransit) {
+                transitBaselineUs = haveTransitBaseline ? MIN(windowMinTransitUs, transitBaselineUs + 1000) : windowMinTransitUs;
+                haveTransitBaseline = true;
+            }
+            windowHasTransit = false;
         }
         
         // Any frame number greater than m_LastFrameNumber + 1 represents a dropped frame
@@ -248,6 +269,39 @@ static int SubmitDecodeUnit(PDECODE_UNIT decodeUnit, uint64_t submitTimeUs)
             }
         }
         lastEnqueueTimeUs = decodeUnit->enqueueTimeUs;
+
+        // Transit time carries an unknown clock offset between host and client, so only its
+        // variation is used. The first packet's arrival is compared, not the last, so large
+        // key frames that simply take longer to send are not counted as late. Sunshine stamps
+        // new frames with their capture time and reports the time until sending, and stamps
+        // repeated frames with their send slot (latency 0), so capture plus host latency is
+        // the send time in both cases and encoder pauses are not blamed on the network.
+        int64_t sentUs = (int64_t)decodeUnit->presentationTimeUs + (int64_t)decodeUnit->frameHostProcessingLatency * 100;
+        int64_t transitUs = (int64_t)decodeUnit->receiveTimeUs - sentUs;
+        if (haveTransitBaseline && llabs(transitUs - transitBaselineUs) > TRANSIT_DISCONTINUITY_US) {
+            haveTransitBaseline = false;
+            windowHasTransit = false;
+        }
+        if (!windowHasTransit || transitUs < windowMinTransitUs) {
+            windowMinTransitUs = transitUs;
+            windowHasTransit = true;
+        }
+        if (haveTransitBaseline && transitUs > transitBaselineUs) {
+            uint64_t extraUs = (uint64_t)(transitUs - transitBaselineUs);
+            if (extraUs > currentVideoStats.maxExtraDelayUs) {
+                currentVideoStats.maxExtraDelayUs = extraUs;
+            }
+            if (extraUs > LATE_FRAME_THRESHOLD_US) {
+                currentVideoStats.lateFrames++;
+            }
+        }
+        if (lastPresentationTimeUs != 0 && decodeUnit->presentationTimeUs > lastPresentationTimeUs) {
+            uint64_t hostGapUs = decodeUnit->presentationTimeUs - lastPresentationTimeUs;
+            if (hostGapUs > currentVideoStats.maxHostGapUs) {
+                currentVideoStats.maxHostGapUs = hostGapUs;
+            }
+        }
+        lastPresentationTimeUs = decodeUnit->presentationTimeUs;
     }
 
     PLENTRY entry = decodeUnit->bufferList;

@@ -32,6 +32,13 @@ typedef struct {
     uint64_t totalSubmitTimeUs;
     uint64_t maxSubmitTimeUs;
     int idrFrames;
+    // Frames whose first packet arrived more than 40 ms later than the fastest recent
+    // frame relative to when the host sent it: delays added by the network
+    // (typically Wi-Fi), independent of how often the host sends frames.
+    int lateFrames;
+    uint64_t maxExtraDelayUs;
+    // Largest gap between host capture times of consecutive frames.
+    uint64_t maxHostGapUs;
 } video_stats_t;
 
 @interface Connection : NSOperation <NSStreamDelegate>

@@ -41,6 +41,10 @@
     NSTimer *_inactivityTimer;
     NSTimer *_statsUpdateTimer;
     NSTimer *_telemetryTimer;
+    NSTimer *_networkHealthTimer;
+    UIView *_wifiWarningView;
+    CFTimeInterval _wifiWarningShownAt;
+    NSUInteger _wifiWarningGeneration;
     UITapGestureRecognizer *_menuTapGestureRecognizer;
     UITapGestureRecognizer *_menuDoubleTapGestureRecognizer;
     UITapGestureRecognizer *_playPauseTapGestureRecognizer;
@@ -309,6 +313,8 @@
         // Timers retain this controller, so stop them even if returnToMainFrame did not run.
         [_telemetryTimer invalidate];
         _telemetryTimer = nil;
+        [_networkHealthTimer invalidate];
+        _networkHealthTimer = nil;
         [_statsUpdateTimer invalidate];
         _statsUpdateTimer = nil;
         [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -368,6 +374,20 @@
         [_telemetryTimer invalidate];
         _telemetryTimer = nil;
     }
+
+    BOOL health = _streamConnected && _mouseSettings.wifiWarning;
+    if (health && _networkHealthTimer == nil) {
+        _networkHealthTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                               target:self
+                                                             selector:@selector(checkNetworkHealth)
+                                                             userInfo:nil
+                                                              repeats:YES];
+    }
+    else if (!health && _networkHealthTimer != nil) {
+        [_networkHealthTimer invalidate];
+        _networkHealthTimer = nil;
+        _wifiWarningView.hidden = YES;
+    }
 #endif
     if (enabled && _statsUpdateTimer == nil) {
         _statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
@@ -387,6 +407,64 @@
     }
 }
 
+#if !TARGET_OS_TV
+// Frames that the network delayed by more than 40 ms several times within ten seconds
+// mean the iPad's Wi-Fi link is pausing (weak signal or scanning), not the PC. Say so
+// briefly, at most every two minutes.
+- (void)checkNetworkHealth {
+    int late = [_streamMan recentLateFrames];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (late >= 5 && (_wifiWarningShownAt == 0 || now - _wifiWarningShownAt > 120)) {
+        _wifiWarningShownAt = now;
+        [self showWifiWarningWithLateFrames:late];
+    }
+}
+
+- (void)showWifiWarningWithLateFrames:(int)late {
+    if (_wifiWarningView == nil) {
+        _wifiWarningView = [[UIView alloc] init];
+        _wifiWarningView.userInteractionEnabled = NO;
+        _wifiWarningView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.75];
+        _wifiWarningView.layer.cornerRadius = 10;
+        _wifiWarningView.layer.zPosition = 210;
+        UILabel *label = [[UILabel alloc] init];
+        label.numberOfLines = 0;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.textColor = [UIColor colorWithWhite:0.95 alpha:1];
+        label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        label.tag = 1;
+        [_wifiWarningView addSubview:label];
+        [self.view addSubview:_wifiWarningView];
+    }
+    UILabel *label = (UILabel *)[_wifiWarningView viewWithTag:1];
+    label.text = [NSString stringWithFormat:@"⚠︎ Unstable Wi-Fi on this iPad: the network delayed %d frames in 10 s.\n"
+                                            @"Move closer to the router or use a USB-C Ethernet adapter.", late];
+
+    const CGFloat padding = 12, margin = 24;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat maxWidth = MIN(560, self.view.bounds.size.width - safe.left - safe.right - 2 * margin);
+    CGSize size = [label sizeThatFits:CGSizeMake(maxWidth - 2 * padding, CGFLOAT_MAX)];
+    size.width = ceil(MIN(size.width, maxWidth - 2 * padding));
+    size.height = ceil(size.height);
+    label.frame = CGRectMake(padding, padding, size.width, size.height);
+    CGFloat width = size.width + 2 * padding, height = size.height + 2 * padding;
+    _wifiWarningView.frame = CGRectMake(floor((self.view.bounds.size.width - width) / 2),
+                                        self.view.bounds.size.height - safe.bottom - margin - height,
+                                        width, height);
+    _wifiWarningView.hidden = NO;
+    [self.view bringSubviewToFront:_wifiWarningView];
+
+    NSUInteger generation = ++_wifiWarningGeneration;
+    __weak StreamFrameViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        StreamFrameViewController *controller = weakSelf;
+        if (controller && controller->_wifiWarningGeneration == generation) {
+            controller->_wifiWarningView.hidden = YES;
+        }
+    });
+}
+#endif
+
 // Sends the closing record once; errorCode is 0 when the user ended the session.
 - (void)stopTelemetryWithError:(int)errorCode {
     if (_telemetryTimer != nil) {
@@ -394,6 +472,9 @@
         _telemetryTimer = nil;
         [_streamMan finishTelemetryWithError:errorCode];
     }
+    [_networkHealthTimer invalidate];
+    _networkHealthTimer = nil;
+    _wifiWarningView.hidden = YES;
 }
 
 #if !TARGET_OS_TV
