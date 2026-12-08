@@ -1109,10 +1109,29 @@ static NSMutableSet* hostList;
     
     [self.navigationController setNavigationBarHidden:NO animated:YES];
     
+#if TARGET_OS_TV
     // Hide 1px border line
     UIImage* fakeImage = [[UIImage alloc] init];
     [self.navigationController.navigationBar setShadowImage:fakeImage];
     [self.navigationController.navigationBar setBackgroundImage:fakeImage forBarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
+#else
+    // Opaque bar in the storyboard grey without the 1px border line. An empty background
+    // image used to hide the line, but it also left the area above the bar uncovered, which
+    // showed as a black strip at the top of the screen on iPadOS 27. The appearance's
+    // background extends into that area, and the navigation controller's own background
+    // matches it in case the system keeps the bar below it.
+    UINavigationBar* bar = self.navigationController.navigationBar;
+    UIColor* barColor = bar.backgroundColor ?: bar.barTintColor ?: [UIColor colorWithWhite:2.0 / 3.0 alpha:1];
+    UINavigationBarAppearance* appearance = [[UINavigationBarAppearance alloc] init];
+    [appearance configureWithOpaqueBackground];
+    appearance.backgroundColor = barColor;
+    appearance.shadowColor = [UIColor clearColor];
+    appearance.titleTextAttributes = @{NSForegroundColorAttributeName: [UIColor whiteColor]};
+    bar.standardAppearance = appearance;
+    bar.compactAppearance = appearance;
+    bar.scrollEdgeAppearance = appearance;
+    self.navigationController.view.backgroundColor = barColor;
+#endif
     
     // Check for a pending shortcut action when appearing
     [self handlePendingShortcutAction];

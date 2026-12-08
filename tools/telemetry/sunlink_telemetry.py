@@ -43,7 +43,9 @@ PING_INTERVAL = 0.02        # seconds between pings to each target
 PING_SPIKE_MS = 30.0        # a ping slower than this counts as a spike
 STORE_DAYS = 7              # days of history the dashboard keeps in memory
 STUTTER_GAP_MS = 50.0       # a frame gap above this is a visible hitch
-SCHEMA = 1
+SCHEMA = 2
+# Schema 1 counted repeated frames as late by the network; those two fields are ignored.
+BIASED_IN_SCHEMA_1 = ("late_frames", "extra_delay_max_ms")
 HOST_SAMPLE_MAX_AGE = 5.0   # seconds a PC sample stays attached to client records
 SAMPLER_IDLE_STOP = 20.0    # stop PC sampling this long after the last datagram
 
@@ -263,8 +265,16 @@ class PingMonitor:
 # In-memory history for the dashboard
 
 
+def drop_biased_fields(record):
+    if record.get("v", 1) < 2:
+        for key in BIASED_IN_SCHEMA_1:
+            record.pop(key, None)
+    return record
+
+
 def compact(record):
     """The fields the dashboard draws, flattened."""
+    record = drop_biased_fields(dict(record))
     pc = record.get("pc") or {}
     ping = record.get("ping") or {}
     ipad, router = ping.get("ipad") or {}, ping.get("router") or {}
@@ -516,7 +526,7 @@ def load_records(directory):
                 except ValueError:
                     continue
                 if isinstance(record, dict) and "session" in record:
-                    records.append(record)
+                    records.append(drop_biased_fields(record))
     return records
 
 

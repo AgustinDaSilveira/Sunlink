@@ -30,7 +30,8 @@
 // Each statistics window is sent as one JSON datagram to this UDP port on the PC,
 // where tools/telemetry/sunlink_telemetry.py records it.
 #define TELEMETRY_PORT "48100"
-#define TELEMETRY_SCHEMA 1
+// 2: late_frames and extra_delay_max_ms measure only new frames, not repeated ones.
+#define TELEMETRY_SCHEMA 2
 
 // Figures derived from one complete one-second statistics window.
 typedef struct {

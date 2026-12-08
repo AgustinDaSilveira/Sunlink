@@ -273,26 +273,30 @@ static int SubmitDecodeUnit(PDECODE_UNIT decodeUnit, uint64_t submitTimeUs)
         // Transit time carries an unknown clock offset between host and client, so only its
         // variation is used. The first packet's arrival is compared, not the last, so large
         // key frames that simply take longer to send are not counted as late. Sunshine stamps
-        // new frames with their capture time and reports the time until sending, and stamps
-        // repeated frames with their send slot (latency 0), so capture plus host latency is
-        // the send time in both cases and encoder pauses are not blamed on the network.
-        int64_t sentUs = (int64_t)decodeUnit->presentationTimeUs + (int64_t)decodeUnit->frameHostProcessingLatency * 100;
-        int64_t transitUs = (int64_t)decodeUnit->receiveTimeUs - sentUs;
-        if (haveTransitBaseline && llabs(transitUs - transitBaselineUs) > TRANSIT_DISCONTINUITY_US) {
-            haveTransitBaseline = false;
-            windowHasTransit = false;
-        }
-        if (!windowHasTransit || transitUs < windowMinTransitUs) {
-            windowMinTransitUs = transitUs;
-            windowHasTransit = true;
-        }
-        if (haveTransitBaseline && transitUs > transitBaselineUs) {
-            uint64_t extraUs = (uint64_t)(transitUs - transitBaselineUs);
-            if (extraUs > currentVideoStats.maxExtraDelayUs) {
-                currentVideoStats.maxExtraDelayUs = extraUs;
+        // new frames with their capture time and reports the time until sending, so capture
+        // plus host latency is the send time and encoder pauses are not blamed on the network.
+        // Repeated frames (sent while the screen is still) report no latency and carry the
+        // time the previous frame finished sending, which would make them look late by the
+        // whole interval, so only new frames are measured.
+        if (decodeUnit->frameHostProcessingLatency != 0) {
+            int64_t sentUs = (int64_t)decodeUnit->presentationTimeUs + (int64_t)decodeUnit->frameHostProcessingLatency * 100;
+            int64_t transitUs = (int64_t)decodeUnit->receiveTimeUs - sentUs;
+            if (haveTransitBaseline && llabs(transitUs - transitBaselineUs) > TRANSIT_DISCONTINUITY_US) {
+                haveTransitBaseline = false;
+                windowHasTransit = false;
             }
-            if (extraUs > LATE_FRAME_THRESHOLD_US) {
-                currentVideoStats.lateFrames++;
+            if (!windowHasTransit || transitUs < windowMinTransitUs) {
+                windowMinTransitUs = transitUs;
+                windowHasTransit = true;
+            }
+            if (haveTransitBaseline && transitUs > transitBaselineUs) {
+                uint64_t extraUs = (uint64_t)(transitUs - transitBaselineUs);
+                if (extraUs > currentVideoStats.maxExtraDelayUs) {
+                    currentVideoStats.maxExtraDelayUs = extraUs;
+                }
+                if (extraUs > LATE_FRAME_THRESHOLD_US) {
+                    currentVideoStats.lateFrames++;
+                }
             }
         }
         if (lastPresentationTimeUs != 0 && decodeUnit->presentationTimeUs > lastPresentationTimeUs) {
