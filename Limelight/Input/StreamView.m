@@ -233,6 +233,17 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     return [self videoContentRect].size;
 }
 
+- (CGSize)videoContentPixelSize {
+    CGRect video = [self videoContentRect];
+    // Convert through the window so scroll view zoom is included.
+    CGRect visible = self.window ? [self convertRect:video toView:nil] : video;
+    CGFloat scale = self.window.screen.nativeScale;
+    if (scale <= 0) {
+        scale = UIScreen.mainScreen.nativeScale;
+    }
+    return CGSizeMake(visible.size.width * scale, visible.size.height * scale);
+}
+
 - (void)installVideoDisplayLayer:(CALayer*)layer {
     layer.frame = [self videoContentRect];
     if (videoDisplayLayer) {
@@ -498,7 +509,7 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
 }
 
 - (void)recordMouseSample {
-    if (!mouseSettings.diagnostics) {
+    if (!mouseSettings.diagnostics && !self.performanceMeterActive) {
         return;
     }
     CFTimeInterval now = CACurrentMediaTime();
@@ -522,6 +533,16 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
     lastSentX = x;
     lastSentY = y;
     [self recordMouseSample];
+}
+
+- (NSString *)performanceInputSummary {
+    // The rate is measured in 0.25 s windows; report zero once the pointer has been idle.
+    CFTimeInterval now = CACurrentMediaTime();
+    double hz = diagnosticsStart && now - diagnosticsStart < 1.0 ? diagnosticsHz : 0;
+    NSString *kind = mouseSettings.mode == MouseInputModeNativeDesktop ? @"absolute" : @"relative";
+    return [NSString stringWithFormat:@"%@ · %@ pointer %.0f Hz · host cursor %@",
+            [MouseInputSettings nameForMode:mouseSettings.mode], kind, hz,
+            self.remoteCursorStatus ?: @"unverified"];
 }
 
 - (void)updateMouseDiagnostics {

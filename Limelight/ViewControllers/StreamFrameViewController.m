@@ -63,7 +63,13 @@
     BOOL _supportsRemoteCursorCapture;
     BOOL _remoteCursorSuppressionSent;
     BOOL _remoteCursorShapeSubscribed;
+    BOOL _stockSunshineHost;
+    BOOL _stockCursorLinkLost;
 #endif
+    UIView *_meterContainer;
+    UILabel *_meterLabel;
+    BOOL _streamConnected;
+    BOOL _meterDismissed;
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -327,12 +333,82 @@
 }
 #endif
 
+- (BOOL)performanceMeterEnabled {
+#if !TARGET_OS_TV
+    if (_mouseSettings.performanceMeter) {
+        return YES;
+    }
+#endif
+    return _settings.statsOverlay && !_meterDismissed;
+}
+
+// Starts or stops the live meter. The timer also keeps connection warnings
+// from covering the meter, as the original statistics overlay did.
+- (void)updatePerformanceMeter {
+    BOOL enabled = _streamConnected && [self performanceMeterEnabled];
+#if !TARGET_OS_TV
+    _streamView.performanceMeterActive = enabled;
+#endif
+    if (enabled && _statsUpdateTimer == nil) {
+        _statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                             target:self
+                                                           selector:@selector(updateStatsOverlay)
+                                                           userInfo:nil
+                                                            repeats:YES];
+        // connectionStatusUpdate ignores updates while the timer runs, so a warning
+        // shown before the meter was turned on would never be cleared.
+        _overlayView.hidden = YES;
+        [self updateStatsOverlay];
+    }
+    else if (!enabled && _statsUpdateTimer != nil) {
+        [_statsUpdateTimer invalidate];
+        _statsUpdateTimer = nil;
+        _meterContainer.hidden = YES;
+    }
+}
+
 - (void)updateStatsOverlay {
-    NSString* overlayText = [self->_streamMan getStatsOverlayText];
-    
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self updateOverlayText:overlayText];
-    });
+    NSString *inputSummary = nil;
+#if !TARGET_OS_TV
+    inputSummary = [_streamView performanceInputSummary];
+#endif
+    NSAttributedString *text = [_streamMan performanceMeterTextWithDisplayPixels:[_streamView videoContentPixelSize]
+                                                                           input:inputSummary];
+    [self showPerformanceMeterText:text];
+}
+
+- (void)showPerformanceMeterText:(NSAttributedString *)text {
+    if (text == nil || _statsUpdateTimer == nil) {
+        _meterContainer.hidden = YES;
+        return;
+    }
+    if (_meterContainer == nil) {
+        _meterContainer = [[UIView alloc] init];
+        _meterContainer.userInteractionEnabled = NO;
+        _meterContainer.backgroundColor = [UIColor colorWithWhite:0 alpha:0.66];
+        _meterContainer.layer.cornerRadius = 8;
+        _meterContainer.layer.zPosition = 200;
+        _meterLabel = [[UILabel alloc] init];
+        _meterLabel.numberOfLines = 0;
+        [_meterContainer addSubview:_meterLabel];
+        [self.view addSubview:_meterContainer];
+    }
+    _meterLabel.attributedText = text;
+
+    const CGFloat margin = 12, padding = 8;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat maxWidth = self.view.bounds.size.width - safe.left - safe.right - 2 * margin;
+    CGSize size = [_meterLabel sizeThatFits:CGSizeMake(MAX(1, maxWidth - 2 * padding), CGFLOAT_MAX)];
+    size.width = MIN(ceil(size.width), maxWidth - 2 * padding);
+    size.height = ceil(size.height);
+    _meterLabel.frame = CGRectMake(padding, padding, size.width, size.height);
+    // Top right keeps the meter clear of the input diagnostics in the top left corner.
+    _meterContainer.frame = CGRectMake(self.view.bounds.size.width - safe.right - margin - size.width - 2 * padding,
+                                       safe.top + margin,
+                                       size.width + 2 * padding,
+                                       size.height + 2 * padding);
+    _meterContainer.hidden = NO;
+    [self.view bringSubviewToFront:_meterContainer];
 }
 
 - (void)updateOverlayText:(NSString*)text {
@@ -390,8 +466,10 @@
     // Reset display mode back to default
     [self updatePreferredDisplayMode:NO];
     
+    _streamConnected = NO;
     [_statsUpdateTimer invalidate];
     _statsUpdateTimer = nil;
+    _meterContainer.hidden = YES;
     
     [self.navigationController popToRootViewControllerAnimated:YES];
 }
@@ -467,23 +545,23 @@
         if (self.parentViewController) {
             self->_mouseStreamConnected = YES;
             self->_supportsRemoteCursorCapture = (LiGetHostFeatureFlags() & ML_CURSOR_CAPTURE_FEATURE) != 0;
+            self->_stockSunshineHost = [self hostIsStockSunshine];
             [self updateRemoteCursorCapture];
             [self updateMouseInputAvailability];
         }
 #endif
         
-        if (self->_settings.statsOverlay) {
-            self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
-                                                                       target:self
-                                                                     selector:@selector(updateStatsOverlay)
-                                                                     userInfo:nil
-                                                                      repeats:YES];
-        }
+        self->_streamConnected = YES;
+        [self updatePerformanceMeter];
     });
 }
 
 - (void)connectionTerminated:(int)errorCode {
     Log(LOG_I, @"Connection terminated: %d", errorCode);
+#if !TARGET_OS_TV
+    // Input can no longer reach the host, so keep the remembered cursor state.
+    _stockCursorLinkLost = YES;
+#endif
     
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
@@ -785,6 +863,7 @@
     [_streamView applyMouseSettings:_mouseSettings];
     [_controllerSupport applyMouseSettings:_mouseSettings];
     [self updateRemoteCursorCapture];
+    [self updatePerformanceMeter];
     if (@available(iOS 14.0, *)) {
         [self setNeedsUpdateOfPrefersPointerLocked];
     }
@@ -813,6 +892,24 @@
     [self setMouseInputAvailable:NO];
     [self updateRemoteCursorCapture];
     _supportsRemoteCursorCapture = NO;
+    _stockSunshineHost = NO;
+}
+
+- (BOOL)hostIsStockSunshine {
+    NSArray<NSString*> *serverVersion = [self.streamConfig.appVersion componentsSeparatedByString:@"."];
+    // moonlight-common-c identifies Sunshine by the negative fourth version component.
+    return !_supportsRemoteCursorCapture && serverVersion.count == 4 && serverVersion.lastObject.intValue < 0;
+}
+
+// The PC's UUID stays the same across local, remote and IPv6 addresses.
+- (NSString *)stockCursorStateKey {
+    NSString *uuid = self.streamConfig.hostUUID;
+    return uuid.length > 0 ? uuid : self.streamConfig.host;
+}
+
+- (BOOL)wantsStockCursorHidden {
+    return _mouseStreamConnected && _mouseSettings.mode == MouseInputModeNativeDesktop &&
+           _mouseSettings.localCursor && _mouseSettings.hideRemoteCursor;
 }
 
 - (void)updateRemoteCursorCapture {
@@ -826,6 +923,17 @@
         } else {
             status = @"request could not be queued";
         }
+    } else if (_stockSunshineHost) {
+        // Stock Sunshine draws its cursor into the video until Ctrl+Alt+Shift+N toggles a
+        // global flag. Hide it while the iPadOS cursor is used and restore it on exit.
+        BOOL hide = [self wantsStockCursorHidden];
+        NSString *host = [self stockCursorStateKey];
+        BOOL hidden = [MouseInputSettings stockCursorHiddenForHost:host];
+        if (hide != hidden && !_stockCursorLinkLost && MLToggleStockSunshineCursor() == 0) {
+            hidden = hide;
+            [MouseInputSettings setStockCursorHidden:hidden forHost:host];
+        }
+        status = hidden ? @"hidden by Sunlink (stock shortcut)" : @"visible (stock shortcut)";
     }
 #ifdef LI_FF_CURSOR_SHAPE
     if ((_mouseStreamConnected || _remoteCursorShapeSubscribed) && (LiGetHostFeatureFlags() & LI_FF_CURSOR_SHAPE)) {
@@ -893,15 +1001,24 @@
     _mouseSettingsOpen = YES;
     [self updateMouseInputAvailability];
     __weak StreamFrameViewController *weakSelf = self;
-    NSArray<NSString*> *serverVersion = [self.streamConfig.appVersion componentsSeparatedByString:@"."];
-    // moonlight-common-c identifies Sunshine by the negative fourth version component.
-    BOOL stockSunshine = !_supportsRemoteCursorCapture && serverVersion.count == 4 &&
-                         serverVersion.lastObject.intValue < 0;
     BOOL (^toggleStockCursor)(void) = nil;
-    if (stockSunshine) {
+    if (_stockSunshineHost) {
         toggleStockCursor = ^BOOL{
             StreamFrameViewController *controller = weakSelf;
-            return controller && controller->_mouseStreamConnected && MLToggleStockSunshineCursor() == 0;
+            if (!controller || !controller->_mouseStreamConnected || controller->_stockCursorLinkLost ||
+                MLToggleStockSunshineCursor() != 0) {
+                return NO;
+            }
+            // If the remembered state already matches the wanted state, the user saw the
+            // opposite on screen (for example after Sunshine restarted), so the toggle
+            // made the host match the remembered state. Otherwise the toggle changed it.
+            NSString *host = [controller stockCursorStateKey];
+            BOOL remembered = [MouseInputSettings stockCursorHiddenForHost:host];
+            if (remembered != [controller wantsStockCursorHidden]) {
+                [MouseInputSettings setStockCursorHidden:!remembered forHost:host];
+            }
+            [controller updateRemoteCursorCapture];
+            return YES;
         };
     }
     UINavigationController *navigation = [MouseSettingsViewController navigationControllerWithHostCursorControl:@(_supportsRemoteCursorCapture) done:^{
@@ -922,12 +1039,26 @@
         UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"m" modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
                                                           action:@selector(openMouseInputSettings)];
         command.discoverabilityTitle = @"Mouse Input Mode";
+        UIKeyCommand *meter = [UIKeyCommand keyCommandWithInput:@"p" modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
+                                                         action:@selector(togglePerformanceMeter)];
+        meter.discoverabilityTitle = @"Performance Meter";
         if (@available(iOS 15.0, *)) {
             command.wantsPriorityOverSystemBehavior = YES;
+            meter.wantsPriorityOverSystemBehavior = YES;
         }
-        return @[command];
+        return @[command, meter];
     }
     return [super keyCommands];
+}
+
+- (void)togglePerformanceMeter {
+    BOOL show = ![self performanceMeterEnabled];
+    MouseInputSettings *settings = [MouseInputSettings load];
+    settings.performanceMeter = show;
+    [settings save];
+    // Hiding also overrides the Statistics Overlay setting for the rest of this stream.
+    _meterDismissed = !show;
+    [self applyMouseSettings];
 }
 
 // Require a confirmation when streaming to activate a system gesture

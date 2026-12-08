@@ -31,7 +31,7 @@ static inline int MLSendDesktopMouseButton(char action, int button) {
 }
 
 // Stock Sunshine recognizes physical modifier transitions followed by the N key.
-// Call only when the user explicitly requests the toggle.
+// The shortcut flips a global flag, so callers must track the state they expect.
 static inline int MLToggleStockSunshineCursor(void) {
     const short keys[] = {(short)0x80A2, (short)0x80A4, (short)0x80A0, (short)0x804E};
     unsigned pressed = 0;

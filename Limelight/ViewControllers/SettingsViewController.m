@@ -50,6 +50,8 @@ static const int bitrateTable[] = {
     100000,
     120000,
     150000,
+    200000,
+    300000,
 };
 
 const int RESOLUTION_TABLE_SIZE = 7;

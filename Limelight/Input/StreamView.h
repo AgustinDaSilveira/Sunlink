@@ -31,6 +31,8 @@
 - (OnScreenControlsLevel) getCurrentOscState;
 - (void) installVideoDisplayLayer:(CALayer*)layer;
 - (void) setStreamVideoWidth:(int)width height:(int)height;
+// Size of the area that shows the video, in device pixels at the current zoom.
+- (CGSize) videoContentPixelSize;
 
 #if !TARGET_OS_TV
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
@@ -40,6 +42,9 @@
 - (void) updateMouseDiagnostics;
 - (void) updatePointerForVideoGeometry;
 @property(nonatomic, copy) NSString *remoteCursorStatus;
+// Counts pointer events for the performance meter even when Input Diagnostics is off.
+@property(nonatomic) BOOL performanceMeterActive;
+- (NSString*) performanceInputSummary;
 - (void)setRemoteCursorPixels:(NSData*)pixels width:(uint8_t)width height:(uint8_t)height
                         hotX:(uint8_t)hotX hotY:(uint8_t)hotY;
 #endif

@@ -3,6 +3,7 @@
 #include <math.h>
 
 static NSString *const MouseSettingsKey = @"MouseInputSettings";
+static NSString *const StockCursorStateKey = @"StockSunshineCursorHidden";
 
 static double ReadValue(NSDictionary *values, NSString *key, double fallback, double min, double max) {
     NSNumber *number = values[key];
@@ -35,6 +36,9 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     settings.acceleration = ReadValue(values, @"acceleration", 0, 0, 2);
     settings.invertScroll = ReadValue(values, @"invertScroll", NO, 0, 1);
     settings.diagnostics = ReadValue(values, @"diagnostics", NO, 0, 1);
+    settings.performanceMeter = ReadValue(values, @"performanceMeter", NO, 0, 1);
+    // Off until the decoder-thread path has been tested on a device.
+    settings.immediateVideo = ReadValue(values, @"immediateVideo", NO, 0, 1);
     return settings;
 }
 
@@ -56,8 +60,32 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
         @"verticalSensitivity": @(self.verticalSensitivity),
         @"acceleration": @(self.acceleration),
         @"invertScroll": @(self.invertScroll),
-        @"diagnostics": @(self.diagnostics)
+        @"diagnostics": @(self.diagnostics),
+        @"performanceMeter": @(self.performanceMeter),
+        @"immediateVideo": @(self.immediateVideo)
     } forKey:MouseSettingsKey];
+}
+
++ (BOOL)stockCursorHiddenForHost:(NSString *)host {
+    if (host.length == 0) {
+        return NO;
+    }
+    NSDictionary *states = [NSUserDefaults.standardUserDefaults dictionaryForKey:StockCursorStateKey];
+    NSNumber *hidden = states[host];
+    return [hidden isKindOfClass:[NSNumber class]] && hidden.boolValue;
+}
+
++ (void)setStockCursorHidden:(BOOL)hidden forHost:(NSString *)host {
+    if (host.length == 0) {
+        return;
+    }
+    NSMutableDictionary *states = [[NSUserDefaults.standardUserDefaults dictionaryForKey:StockCursorStateKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (hidden) {
+        states[host] = @YES;
+    } else {
+        [states removeObjectForKey:host];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:states forKey:StockCursorStateKey];
 }
 
 + (NSString *)nameForMode:(MouseInputMode)mode {

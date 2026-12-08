@@ -9,6 +9,7 @@
 @interface StreamConfiguration : NSObject
 
 @property NSString* host;
+@property NSString* hostUUID;
 @property unsigned short httpsPort;
 @property NSString* appVersion;
 @property NSString* gfeVersion;
@@ -30,6 +31,7 @@
 @property int supportedVideoFormats;
 @property BOOL multiController;
 @property BOOL useFramePacing;
+@property BOOL immediateVideo;
 @property NSData* serverCert;
 
 @end

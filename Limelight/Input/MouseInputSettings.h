@@ -33,10 +33,18 @@ typedef NS_ENUM(NSInteger, MouseCursorShape) {
 @property(nonatomic) double acceleration;
 @property(nonatomic) BOOL invertScroll;
 @property(nonatomic) BOOL diagnostics;
+@property(nonatomic) BOOL performanceMeter;
+@property(nonatomic) BOOL immediateVideo;
 
 + (instancetype)load;
 + (void)reset;
 - (void)save;
 + (NSString *)nameForMode:(MouseInputMode)mode;
+
+// Stock Sunshine only exposes a global cursor toggle without reporting its state.
+// Sunlink remembers the state it last set for each host so it can hide the
+// Windows cursor in desktop mode and restore it afterwards.
++ (BOOL)stockCursorHiddenForHost:(NSString *)host;
++ (void)setStockCursorHidden:(BOOL)hidden forHost:(NSString *)host;
 
 @end

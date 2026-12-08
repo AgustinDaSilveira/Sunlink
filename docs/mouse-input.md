@@ -14,11 +14,31 @@ En escritorio, **Native iPadOS Cursor** usa el cursor del sistema. **Windows Cur
 
 ### Sunshine estándar
 
-Selecciona **Native Desktop Mode** y **Native iPadOS Cursor**. Si ves el cursor de Windows en el vídeo además del puntero del iPad, abre **Mouse Input Mode** dentro de la sesión y tocá **Toggle Windows Cursor** una vez. También podés pulsar **Control + Opción + Mayús + N** en el teclado conectado al iPad. Si lo ocultaste, vuelve a usar el botón o el atajo para restaurarlo antes de jugar o terminar. El atajo es un toggle global de Sunshine. El diagnóstico indica que Sunlink desconoce el estado en esta versión. [Atajo de Sunshine](https://github.com/LizardByte/Sunshine/blob/master/docs/getting_started.md)
+Selecciona **Native Desktop Mode** y **Native iPadOS Cursor**. Con **Hide Windows Cursor Automatically** activado (valor de fábrica), Sunlink envía el atajo de Sunshine **Control + Alt + Mayús + N** al iniciar el escritorio. Lo vuelve a enviar al salir del modo escritorio, al desactivar el cursor local o al terminar la sesión. El atajo es un toggle global de Sunshine que no informa su estado. Por eso Sunlink recuerda, por PC (identificada por su UUID, no por la dirección), el último estado que fijó. Si la conexión se corta, no envía nada y conserva ese estado, porque el host sigue igual. [Atajo de Sunshine](https://github.com/LizardByte/Sunshine/blob/master/docs/getting_started.md)
+
+Si Sunshine se reinicia, vuelve a mostrar el cursor y Sunlink puede quedar desfasado. Lo mismo pasa la primera vez si el cursor ya estaba oculto a mano antes de esta versión. En ese caso, tocá **Toggle Windows Cursor** una vez en **Mouse Input Mode** o pulsá **Control + Opción + Mayús + N**. Cualquiera de los dos vuelve a ocultar el cursor y deja el host de acuerdo con el estado que recuerda Sunlink. El botón solo aparece con **Hide Windows Cursor Automatically** activado, porque corrige un desfase y no cambia la preferencia.
 
 ### Sunshine con la extensión
 
 **Hide Remote Cursor** aplica la supresión por sesión. Al cambiar a gaming o Legacy, o cuando termina el canal de control, el host retira la solicitud y vuelve a su preferencia manual. Si varios clientes comparten la misma captura, cualquiera de sus solicitudes activas mantiene suprimida la composición. El diagnóstico indica el envío de la solicitud. El protocolo no devuelve confirmación de los píxeles capturados.
+
+## Medidor de rendimiento
+
+Activá **Performance Meter** en **Mouse Input Mode** o pulsá **⌘⇧P** durante la sesión. **Statistics Overlay** en **Settings** también lo muestra. Aparece arriba a la derecha y se actualiza cada 0,5 s con una ventana de un segundo. Verde, amarillo y rojo marcan valores buenos, aceptables y malos.
+
+| Línea | Qué muestra |
+| --- | --- |
+| Encabezado | Ruta de vídeo: `immediate decode`, `display-link decode` o `frame pacing`. |
+| Video | Resolución y códec del stream, y píxeles que ocupa en el panel. `1:1` indica que no hay escalado. |
+| Frames | FPS recibidos contra los pedidos, refresco real del panel medido por `CADisplayLink` y mayor hueco entre cuadros armados. |
+| Bitrate | Mbps recibidos contra el límite configurado y cantidad de cuadros IDR. Más de un IDR por segundo indica pérdidas o errores del decodificador. |
+| Network | RTT y varianza de ENet, y porcentaje de cuadros perdidos. |
+| Latency | Estimación de captura a pantalla: proceso del host (captura y codificación que informa Sunshine), medio RTT, recepción del cuadro, cola del cliente, preparación del envío y espera de refresco. No incluye la decodificación dentro de `AVSampleBufferDisplayLayer`, que el sistema no expone. |
+| Input | Modo, tipo de coordenadas, frecuencia del puntero en Hz (también en Legacy y Raw Gaming) y estado del cursor del host. |
+
+**Immediate Video Decode** (desactivado de fábrica hasta probarlo en un iPad) desactiva la recolección en el `CADisplayLink`. `moonlight-common-c` entrega cada cuadro a su hilo decodificador apenas se arma, y ese hilo sube su prioridad a `USER_INTERACTIVE`. El `CADisplayLink` solo mantiene el panel al máximo refresco, por ejemplo 120 Hz en ProMotion, también con streams de 60 FPS. Así la espera del cuadro baja de hasta un refresco del stream a medio refresco del panel en promedio. El cambio se aplica en la próxima conexión y requiere **Frame Pacing** desactivado. Si se desactiva, Sunlink vuelve a la ruta anterior. La capa de vídeo y los metadatos HDR quedan protegidos con un lock, y el reemplazo de la capa tras un error ocurre en el hilo principal.
+
+Para la mejor imagen en el iPad Pro, elegí la resolución de pantalla completa (2752 × 2064 en el modelo de 13"), 120 FPS, HEVC o AV1 y un bitrate de 80 a 150 Mbps en una red local estable. **Settings** admite ahora hasta 300 Mbps. Subilo mientras **Network** siga sin pérdidas y **Frames** no muestre huecos.
 
 ## Arquitectura
 
@@ -86,6 +106,7 @@ La firma se hace en Windows. Con una cuenta gratuita, renueva la firma cada siet
 | Harness C++23 contra las cabeceras de Sunshine, Win32 real | Pasó. Decodificación de comandos, idempotencia, sesiones simultáneas, restauración, suscripción y extracción de flecha, texto, mano, espera, ambos redimensionamientos y un cursor personalizado. |
 | Comprobaciones estáticas | Pasó la compilación de sintaxis C de `InputStream.c`, `ControlStream.c` y `FakeCallbacks.c`, la validación de identificadores cliente/servidor, las referencias a fuentes en el target de Xcode, el plist y la aplicación inversa en seco del parche. |
 | Release para iPad físico en GitHub Actions | Xcode 26.6 compiló la app para `iphoneos` ARM64 con el parche opcional de forma aplicado. |
+| Medidor, decodificación inmediata y ocultado automático (2026-12-08) | En Windows volvieron a pasar las pruebas C de geometría y cola con GCC 14.2. El código Objective-C nuevo todavía no se compiló: Windows no tiene compilador Objective-C. Queda pendiente el build de Actions y la prueba en el iPad. |
 
 Para volver a ejecutar las pruebas C en Windows con GCC y MinGW, desde la raíz de Moonlight:
 
@@ -121,8 +142,8 @@ Las cifras de la prueba de geometría corresponden al espacio de referencia del 
 | Checkout | Archivos |
 | --- | --- |
 | Moonlight iOS | `Limelight/Input/{ControllerSupport.h,ControllerSupport.m,StreamView.h,StreamView.m,MouseGeometry.h,MouseInputSettings.h,MouseInputSettings.m,RemoteCursorCapture.h}` |
-| Moonlight iOS | `Limelight/Stream/{Connection.m,ConnectionCallbacks.h,StreamManager.h,StreamManager.m,VideoDecoderRenderer.h,VideoDecoderRenderer.m}` |
-| Moonlight iOS | `Limelight/ViewControllers/{SettingsViewController.m,StreamFrameViewController.m,MouseSettingsViewController.h,MouseSettingsViewController.m}`, `Moonlight.xcodeproj/project.pbxproj` |
+| Moonlight iOS | `Limelight/Stream/{Connection.h,Connection.m,ConnectionCallbacks.h,StreamConfiguration.h,StreamManager.h,StreamManager.m,VideoDecoderRenderer.h,VideoDecoderRenderer.m}` |
+| Moonlight iOS | `Limelight/ViewControllers/{MainFrameViewController.m,SettingsViewController.m,StreamFrameViewController.m,MouseSettingsViewController.h,MouseSettingsViewController.m}`, `Moonlight.xcodeproj/project.pbxproj` |
 | Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `docs/mouse-input.md` |
 | moonlight-common-c | Revisión base `421bd74e`. Parche opcional sobre `src/{ControlStream.c,Limelight.h}`. |
 | Sunshine | `src/{cursor_capture.h,input.cpp,rtsp.cpp,stream.cpp}`, `src/platform/windows/{cursor_shape.h,display_base.cpp}`, `tests/unit/test_cursor_capture.cpp` |

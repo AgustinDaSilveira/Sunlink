@@ -25,6 +25,13 @@ typedef struct {
     int framesWithHostProcessingLatency;
     int maxHostProcessingLatency;
     int minHostProcessingLatency;
+    uint64_t totalBytes;
+    uint64_t maxFrameReceiveTimeUs;
+    uint64_t maxFrameGapUs;
+    int submittedFrames;
+    uint64_t totalSubmitTimeUs;
+    uint64_t maxSubmitTimeUs;
+    int idrFrames;
 } video_stats_t;
 
 @interface Connection : NSOperation <NSStreamDelegate>

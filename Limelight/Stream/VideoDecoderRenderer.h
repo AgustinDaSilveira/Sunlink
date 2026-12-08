@@ -16,7 +16,12 @@
 
 @interface VideoDecoderRenderer : NSObject
 
-- (id)initWithView:(StreamView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing;
+- (id)initWithView:(StreamView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing immediateSubmit:(BOOL)immediateSubmit;
+
+// YES when moonlight-common-c submits frames directly from its decoder thread.
+@property(nonatomic, readonly) BOOL immediateSubmit;
+// Refresh rate measured by the display link, in Hz. Zero until the first callback.
+@property(atomic, readonly) double displayRefreshRate;
 
 - (void)setupWithVideoFormat:(int)videoFormat width:(int)videoWidth height:(int)videoHeight frameRate:(int)frameRate;
 - (void)start;

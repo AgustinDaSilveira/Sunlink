@@ -960,7 +960,8 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
         if (x || y) {
             LiSendMouseMoveEvent(x, y);
         }
-        if (settings.diagnostics && support.mouseMotionReported) {
+        // StreamView decides whether diagnostics or the performance meter need the sample.
+        if (support.mouseMotionReported) {
             support.mouseMotionReported(x, y);
         }
     };

@@ -10,6 +10,8 @@
 #import "Utils.h"
 
 #import <VideoToolbox/VideoToolbox.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 
 #define SDL_MAIN_HANDLED
 #import <SDL.h>
@@ -33,6 +35,7 @@ static NSLock* initLock;
 static OpusMSDecoder* opusDecoder;
 static id<ConnectionCallbacks> _callbacks;
 static int lastFrameNumber;
+static uint64_t lastEnqueueTimeUs;
 static int activeVideoFormat;
 static video_stats_t currentVideoStats;
 static video_stats_t lastVideoStats;
@@ -64,6 +67,7 @@ int DrDecoderSetup(int videoFormat, int width, int height, int redrawRate, void*
 {
     [renderer setupWithVideoFormat:videoFormat width:width height:height frameRate:redrawRate];
     lastFrameNumber = 0;
+    lastEnqueueTimeUs = 0;
     activeVideoFormat = videoFormat;
     memset(&currentVideoStats, 0, sizeof(currentVideoStats));
     memset(&lastVideoStats, 0, sizeof(lastVideoStats));
@@ -144,9 +148,33 @@ void DrStop(void)
     }
 }
 
+static int SubmitDecodeUnit(PDECODE_UNIT decodeUnit, uint64_t submitTimeUs);
+
+// Called on the main thread by the display link when frames are pulled, or on
+// moonlight-common-c's decoder thread as soon as each frame is assembled.
 int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
 {
-    uint64_t submitTimeUs = LiGetMicroseconds();
+    static __thread bool qosRaised;
+    if (!qosRaised) {
+        if (!pthread_main_np()) {
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        }
+        qosRaised = true;
+    }
+
+    uint64_t startUs = LiGetMicroseconds();
+    int ret = SubmitDecodeUnit(decodeUnit, startUs);
+    uint64_t elapsedUs = LiGetMicroseconds() - startUs;
+    currentVideoStats.submittedFrames++;
+    currentVideoStats.totalSubmitTimeUs += elapsedUs;
+    if (elapsedUs > currentVideoStats.maxSubmitTimeUs) {
+        currentVideoStats.maxSubmitTimeUs = elapsedUs;
+    }
+    return ret;
+}
+
+static int SubmitDecodeUnit(PDECODE_UNIT decodeUnit, uint64_t submitTimeUs)
+{
     int offset = 0;
     int ret;
     unsigned char* data = (unsigned char*) malloc(decodeUnit->fullLength);
@@ -194,16 +222,32 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
     
     currentVideoStats.receivedFrames++;
     currentVideoStats.totalFrames++;
+    currentVideoStats.totalBytes += decodeUnit->fullLength;
+    if (decodeUnit->frameType == FRAME_TYPE_IDR) {
+        currentVideoStats.idrFrames++;
+    }
 
     if (decodeUnit->receiveTimeUs != 0 && decodeUnit->receiveTimeUs <= decodeUnit->enqueueTimeUs &&
         decodeUnit->enqueueTimeUs <= submitTimeUs) {
         uint64_t queueTimeUs = submitTimeUs - decodeUnit->enqueueTimeUs;
+        uint64_t receiveTimeUs = decodeUnit->enqueueTimeUs - decodeUnit->receiveTimeUs;
         currentVideoStats.framesWithClientTiming++;
-        currentVideoStats.totalFrameReceiveTimeUs += decodeUnit->enqueueTimeUs - decodeUnit->receiveTimeUs;
+        currentVideoStats.totalFrameReceiveTimeUs += receiveTimeUs;
         currentVideoStats.totalClientQueueTimeUs += queueTimeUs;
         if (queueTimeUs > currentVideoStats.maxClientQueueTimeUs) {
             currentVideoStats.maxClientQueueTimeUs = queueTimeUs;
         }
+        if (receiveTimeUs > currentVideoStats.maxFrameReceiveTimeUs) {
+            currentVideoStats.maxFrameReceiveTimeUs = receiveTimeUs;
+        }
+        // The largest gap between assembled frames shows stutter that averages hide.
+        if (lastEnqueueTimeUs != 0 && decodeUnit->enqueueTimeUs > lastEnqueueTimeUs) {
+            uint64_t gapUs = decodeUnit->enqueueTimeUs - lastEnqueueTimeUs;
+            if (gapUs > currentVideoStats.maxFrameGapUs) {
+                currentVideoStats.maxFrameGapUs = gapUs;
+            }
+        }
+        lastEnqueueTimeUs = decodeUnit->enqueueTimeUs;
     }
 
     PLENTRY entry = decodeUnit->bufferList;
@@ -495,9 +539,16 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     _drCallbacks.setup = DrDecoderSetup;
     _drCallbacks.start = DrStart;
     _drCallbacks.stop = DrStop;
-    _drCallbacks.capabilities = CAPABILITY_PULL_RENDERER |
-                                CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC |
+    _drCallbacks.capabilities = CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC |
                                 CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1;
+    if (config.immediateVideo && !config.useFramePacing) {
+        // moonlight-common-c's decoder thread submits each frame as soon as it is
+        // assembled instead of waiting for the next display link callback.
+        _drCallbacks.submitDecodeUnit = DrSubmitDecodeUnit;
+    }
+    else {
+        _drCallbacks.capabilities |= CAPABILITY_PULL_RENDERER;
+    }
 
     LiInitializeAudioCallbacks(&_arCallbacks);
     _arCallbacks.init = ArInit;

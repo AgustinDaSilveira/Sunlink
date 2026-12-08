@@ -19,6 +19,10 @@
 extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
                               int write_seq_header);
 
+@interface VideoDecoderRenderer ()
+@property(atomic, readwrite) double displayRefreshRate;
+@end
+
 @implementation VideoDecoderRenderer {
     StreamView* _view;
     id<ConnectionCallbacks> _callbacks;
@@ -34,7 +38,16 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     
     CADisplayLink* _displayLink;
     BOOL framePacing;
+
+    // Guards the display layer and format state, which the decoder thread uses
+    // while the main thread may replace the layer or update HDR metadata.
+    NSLock* _layerLock;
+    BOOL _layerReinitPending;
+    int _maximumDisplayRate;
 }
+
+@synthesize immediateSubmit = _immediateSubmit;
+@synthesize displayRefreshRate = _displayRefreshRate;
 
 - (void)reinitializeDisplayLayer
 {
@@ -60,14 +73,18 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     }
 }
 
-- (id)initWithView:(StreamView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing
+- (id)initWithView:(StreamView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing immediateSubmit:(BOOL)immediateSubmit
 {
     self = [super init];
     
     _view = view;
     _callbacks = callbacks;
     framePacing = useFramePacing;
-    
+    _immediateSubmit = immediateSubmit && !useFramePacing;
+    _layerLock = [[NSLock alloc] init];
+    // Read on the main thread here because start runs on the connection thread.
+    _maximumDisplayRate = (int)UIScreen.mainScreen.maximumFramesPerSecond;
+
     parameterSetBuffers = [[NSMutableArray alloc] init];
     
     [self reinitializeDisplayLayer];
@@ -87,11 +104,17 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 - (void)start
 {
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayLinkCallback:)];
+    // With immediate submission the display link only keeps the panel at its highest
+    // refresh rate, so a new frame waits at most one short refresh before it appears.
+    int displayRate = self->frameRate;
+    if (_immediateSubmit) {
+        displayRate = MAX(displayRate, _maximumDisplayRate);
+    }
     if (@available(iOS 15.0, tvOS 15.0, *)) {
-        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(self->frameRate, self->frameRate, self->frameRate);
+        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(self->frameRate, displayRate, displayRate);
     }
     else {
-        _displayLink.preferredFramesPerSecond = self->frameRate;
+        _displayLink.preferredFramesPerSecond = displayRate;
     }
     NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
     [_displayLink addToRunLoop:runLoop forMode:NSDefaultRunLoopMode];
@@ -109,6 +132,16 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     VIDEO_FRAME_HANDLE handle;
     PDECODE_UNIT du;
     
+    CFTimeInterval interval = sender.targetTimestamp - sender.timestamp;
+    if (interval > 0) {
+        self.displayRefreshRate = 1 / interval;
+    }
+
+    if (_immediateSubmit) {
+        // Frames are submitted by moonlight-common-c's decoder thread.
+        return;
+    }
+
     while (LiPollNextVideoFrame(&handle, &du)) {
         LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
         
@@ -394,6 +427,14 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 // This function must free data for bufferType == BUFFER_TYPE_PICDATA
 - (int)submitDecodeBuffer:(unsigned char *)data length:(int)length bufferType:(int)bufferType decodeUnit:(PDECODE_UNIT)du
 {
+    [_layerLock lock];
+    int ret = [self submitDecodeBufferLocked:data length:length bufferType:bufferType decodeUnit:du];
+    [_layerLock unlock];
+    return ret;
+}
+
+- (int)submitDecodeBufferLocked:(unsigned char *)data length:(int)length bufferType:(int)bufferType decodeUnit:(PDECODE_UNIT)du
+{
     OSStatus status;
     
     // Construct a new format description object each time we receive an IDR frame
@@ -507,12 +548,27 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     
     // Check for previous decoder errors before doing anything
     if (displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
-        
-        // Recreate the display layer. We are already on the main thread,
-        // so this is safe to do right here.
-        [self reinitializeDisplayLayer];
-        
+        if ([NSThread isMainThread]) {
+            Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+
+            // Recreate the display layer. We are on the main thread and
+            // already hold the layer lock, so this is safe to do right here.
+            [self reinitializeDisplayLayer];
+        }
+        else if (!_layerReinitPending) {
+            Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+
+            // The layer belongs to the view hierarchy, so replace it on the main thread.
+            // Frames keep requesting an IDR frame until the new layer is installed.
+            _layerReinitPending = YES;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self->_layerLock lock];
+                [self reinitializeDisplayLayer];
+                self->_layerReinitPending = NO;
+                [self->_layerLock unlock];
+            });
+        }
+
         // Request an IDR frame to initialize the new decoder
         free(data);
         return DR_NEED_IDR;
@@ -598,11 +654,21 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     [self->displayLayer enqueueSampleBuffer:sampleBuffer];
     
     if (du->frameType == FRAME_TYPE_IDR) {
-        // Ensure the layer is visible now
-        self->displayLayer.hidden = NO;
-        
-        // Tell our parent VC to hide the progress indicator
-        [self->_callbacks videoContentShown];
+        AVSampleBufferDisplayLayer* layer = self->displayLayer;
+        id<ConnectionCallbacks> callbacks = self->_callbacks;
+        void (^showVideo)(void) = ^{
+            // Ensure the layer is visible now
+            layer.hidden = NO;
+
+            // Tell our parent VC to hide the progress indicator
+            [callbacks videoContentShown];
+        };
+        if ([NSThread isMainThread]) {
+            showVideo();
+        }
+        else {
+            dispatch_async(dispatch_get_main_queue(), showVideo);
+        }
     }
     
     // Dereference the buffers
@@ -614,6 +680,12 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 }
 
 - (void)setHdrMode:(BOOL)enabled {
+    [_layerLock lock];
+    [self setHdrModeLocked:enabled];
+    [_layerLock unlock];
+}
+
+- (void)setHdrModeLocked:(BOOL)enabled {
     SS_HDR_METADATA hdrMetadata;
     
     BOOL hasMetadata = enabled && LiGetHdrMetadata(&hdrMetadata);

@@ -183,15 +183,20 @@
         [self addSwitch:@"Local Cursor" key:@"localCursor" rebuild:YES];
         if (!_hostCursorControl || _hostCursorControl.boolValue) {
             [self addSwitch:@"Hide Remote Cursor" key:@"hideRemoteCursor" rebuild:NO];
+        } else if (_toggleStockCursor && _settings.localCursor) {
+            [self addSwitch:@"Hide Windows Cursor Automatically" key:@"hideRemoteCursor" rebuild:YES];
+            [self addLabel:@"Sunlink sends Sunshine's cursor shortcut when desktop mode starts and again when it ends."];
         }
-        if (_toggleStockCursor && _settings.localCursor) {
+        // The toggle only corrects a mismatch with the state Sunlink manages, so it is
+        // offered only while Sunlink hides the Windows cursor automatically.
+        if (_toggleStockCursor && _settings.localCursor && _settings.hideRemoteCursor) {
             UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
             toggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
             [toggle setTitle:@"Toggle Windows Cursor" forState:UIControlStateNormal];
             [toggle addTarget:self action:@selector(toggleCapturedCursor) forControlEvents:UIControlEventTouchUpInside];
             [toggle.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
             [_rows addArrangedSubview:toggle];
-            [self addLabel:@"Use this once if both pointers are visible. Use it again to restore the Windows cursor before leaving desktop mode."];
+            [self addLabel:@"Use this if both pointers are still visible, for example after Sunshine restarted."];
         }
         if (_settings.localCursor) {
             [self addChoice:@"Cursor Appearance" key:@"appearance"
@@ -214,6 +219,14 @@
         [self addSwitch:@"Invert Scrolling" key:@"invertScroll" rebuild:NO];
     }
     [self addSwitch:@"Input Diagnostics" key:@"diagnostics" rebuild:NO];
+
+    UILabel *performance = [self labelWithText:@"Performance"];
+    performance.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    [_rows addArrangedSubview:performance];
+    [self addSwitch:@"Performance Meter" key:@"performanceMeter" rebuild:NO];
+    [self addLabel:@"Live video, network, latency and pointer figures. Shortcut: ⌘⇧P."];
+    [self addSwitch:@"Immediate Video Decode" key:@"immediateVideo" rebuild:NO];
+    [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. Applies to the next connection when Frame Pacing is off."];
 
     UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
     reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
