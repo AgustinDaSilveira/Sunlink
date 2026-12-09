@@ -23,6 +23,10 @@
 // returns a single line. Returns nil until the first complete one-second statistics window.
 - (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary compact:(BOOL)compact;
 
+// Whether the performance meter is on screen, recorded with the telemetry because any
+// overlay keeps video frames off the direct display path. Main thread only.
+@property(nonatomic) BOOL performanceMeterVisible;
+
 // Telemetry for long-term analysis. Call on the main thread about twice per second: each
 // new statistics window, or a stall after two seconds without one, is sent as a JSON
 // datagram to UDP port 48100 on the PC. input holds optional pointer figures.

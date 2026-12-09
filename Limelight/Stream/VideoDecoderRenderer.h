@@ -14,6 +14,26 @@
 
 @class StreamView;
 
+// Counters the system video renderer keeps since the display layer was created
+// (iOS/tvOS 17.4 and later). They restart from zero when the layer is replaced,
+// which changes generation.
+typedef struct {
+    BOOL available;
+    unsigned int generation;
+    // When the counters were read (CACurrentMediaTime).
+    double readAt;
+    // Frames enqueued for display, including those dropped.
+    long totalFrames;
+    // Dropped before decoding or because they missed their display refresh.
+    long droppedFrames;
+    long corruptedFrames;
+    // Full-screen frames shown without compositing with other UI, the most direct path
+    // to the panel. Overlays such as the performance meter prevent it.
+    long directFrames;
+    // Sum over displayed frames of the time between each frame's due time and its display.
+    double accumulatedDelayS;
+} DisplayMetrics;
+
 @interface VideoDecoderRenderer : NSObject
 
 - (id)initWithView:(StreamView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing immediateSubmit:(BOOL)immediateSubmit;
@@ -26,6 +46,12 @@
 @property(nonatomic, readonly) BOOL immediateSubmit;
 // Refresh rate measured by the display link, in Hz. Zero until the first callback.
 @property(atomic, readonly) double displayRefreshRate;
+
+// Asks the system renderer for fresh counters; they appear in displayMetrics shortly after.
+// Call on the main thread. Does nothing before iOS/tvOS 17.4.
+- (void)refreshDisplayMetrics;
+// The latest counters read. available is NO until the first reading. Main thread only.
+@property(nonatomic, readonly) DisplayMetrics displayMetrics;
 
 - (void)setupWithVideoFormat:(int)videoFormat width:(int)videoWidth height:(int)videoHeight frameRate:(int)frameRate;
 - (void)start;

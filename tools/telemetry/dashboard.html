@@ -482,6 +482,10 @@ function drawTiles(view) {
   const late = lateWindows.reduce((a, b) => a + b, 0);
   const pingIpad = nums(w, "ping_ipad_max"), pingRouter = nums(w, "ping_router_max");
   const moving = nums(w, "pointer_hz").filter(v => v > 0);
+  // iPadOS 17.4+ renderer counters: frames received but never shown, and the share shown
+  // directly on the panel while the meter (an overlay) was hidden.
+  const skippedWindows = nums(w, "display_skipped");
+  const directHidden = nums(w.filter(r => r.meter_visible === false), "display_direct_pct");
   $("tiles").replaceChildren(
     tile("Latencia estimada (mediana)", `${fmt(percentile(nums(w, "latency_ms"), 50))} ms`, `p95 ${fmt(percentile(nums(w, "latency_ms"), 95))} ms`),
     tile("Tirones por minuto", minutes ? fmt(hitches / minutes) : "—", "huecos de más de 50 ms"),
@@ -492,6 +496,8 @@ function drawTiles(view) {
     tile("Bitrate medio", `${fmt(mean(nums(w, "mbps")))} Mbps`, meta && meta.stream ? `límite ${fmt(meta.stream.bitrate_kbps / 1000, 0)}` : ""),
     tile("NVENC (p95)", `${fmt(percentile(nums(w, "enc"), 95), 0)} %`, `GPU ${fmt(percentile(nums(w, "gpu"), 95), 0)} %`),
     tile("Puntero en movimiento", `${fmt(percentile(moving, 50), 0)} Hz`, "mediana"),
+    tile("Saltados por el iPad", skippedWindows.length ? fmt(skippedWindows.reduce((a, b) => a + b, 0) / (skippedWindows.length / 60)) : "—",
+         directHidden.length ? `por minuto · directo ${fmt(percentile(directHidden, 50), 0)} % sin medidor` : "por minuto"),
   );
 }
 
@@ -501,7 +507,8 @@ function drawTable(view) {
     ["Hora", r => clock(r.t)], ["Latencia", r => fmt(r.latency_ms)], ["PC", r => fmt(r.host_ms)],
     ["Red", r => fmt(r.network_ms)], ["Recepción", r => fmt(r.receive_ms)], ["Cola", r => fmt(r.queue_submit_ms)],
     ["Refresco", r => fmt(r.display_ms)], ["FPS", r => fmt(r.fps, 0)], ["Hueco máx", r => fmt(r.gap_max_ms, 0)], ["Retraso red", r => fmt(r.extra_delay_max_ms, 0)],
-    ["Retrasados", r => fmt(r.late_frames, 0)],
+    ["Retrasados", r => fmt(r.late_frames, 0)], ["Saltados iPad", r => fmt(r.display_skipped, 0)],
+    ["Directo %", r => fmt(r.display_direct_pct, 0)],
     ["RTT", r => fmt(r.rtt_ms, 0)], ["Ping iPad", r => fmt(r.ping_ipad_max, 0)], ["Ping router", r => fmt(r.ping_router_max, 0)],
     ["Mbps", r => fmt(r.mbps)], ["Perdidos", r => fmt(r.dropped, 0)], ["NVENC %", r => fmt(r.enc, 0)],
   ];

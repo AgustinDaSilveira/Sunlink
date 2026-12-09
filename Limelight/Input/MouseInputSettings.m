@@ -39,8 +39,9 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     settings.performanceMeter = ReadValue(values, @"performanceMeter", NO, 0, 1);
     settings.meterStyle = ReadValue(values, @"meterStyle", PerformanceMeterStyleCompact,
                                     PerformanceMeterStyleCompact, PerformanceMeterStyleFull);
-    // Off until the decoder-thread path has been tested on a device.
-    settings.immediateVideo = ReadValue(values, @"immediateVideo", NO, 0, 1);
+    // On by default since tests on an iPad (2752x2064 at 120 FPS): about 12-16 ms estimated
+    // latency instead of 24 ms with display-link decode, without faults. Needs Frame Pacing off.
+    settings.immediateVideo = ReadValue(values, @"immediateVideo", YES, 0, 1);
     // Off until 4:4:4 decoding has been tested on a device.
     settings.fullChroma = ReadValue(values, @"fullChroma", NO, 0, 1);
     settings.telemetry = ReadValue(values, @"telemetry", YES, 0, 1);

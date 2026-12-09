@@ -228,7 +228,7 @@
     [self addChoice:@"Meter Style" key:@"meterStyle" options:@[@"Compact", @"Full"]];
     [self addLabel:@"Compact shows latency, frame rate, RTT and bitrate on one line, plus losses or pauses when they happen. Full adds video, network, latency parts and pointer figures. ⌘⇧P cycles off, compact and full."];
     [self addSwitch:@"Immediate Video Decode" key:@"immediateVideo" rebuild:NO];
-    [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. Applies to the next connection when Frame Pacing is off."];
+    [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. On by default; applies to the next connection when Frame Pacing is set to Lowest Latency."];
     if ([VideoDecoderRenderer supportsHardwareHEVC444]) {
         [self addSwitch:@"Sharper Text (YUV 4:4:4)" key:@"fullChroma" rebuild:NO];
         [self addLabel:@"Streams full colour resolution so coloured text and thin lines stay crisp. Needs HEVC (Automatic or HEVC codec) and uses more bitrate. Applies to the next connection."];

@@ -54,6 +54,11 @@ typedef struct {
     uint32_t rtt, rttVariance;
     double networkMs;
     double refreshHz, displayMs, totalMs;
+    // What the iPad's video renderer did with the frames of this window (iOS 17.4+).
+    BOOL hasDisplay;
+    long displayFrames, displaySkipped, displayCorrupted, displayDirect;
+    BOOL hasDisplayDelay;
+    double displayDelayMs;
 } PerformanceSnapshot;
 
 // A fixed number of decimals keeps the datagrams short; JSON has no NaN.
@@ -89,6 +94,12 @@ static id TelemetryNumber(double value, int decimals) {
     int _recentLate[10];
     int _recentLateIndex;
     double _recentLateWindowEnd;
+
+    // The renderer's running display counters at the previous statistics window, and their
+    // differences over the latest window. Main thread only.
+    DisplayMetrics _displayBase;
+    DisplayMetrics _displayWindow;
+    double _displayWindowEnd;
 }
 
 - (id) initWithConfig:(StreamConfiguration*)config renderView:(StreamView*)view connectionCallbacks:(id<ConnectionCallbacks>)callbacks {
@@ -263,7 +274,52 @@ static id TelemetryNumber(double value, int decimals) {
     double refreshMs = s->refreshHz > 1 ? 1000.0 / s->refreshHz : 0;
     s->displayMs = _renderer.immediateSubmit ? refreshMs / 2 : refreshMs;
     s->totalMs = s->hostMs + s->networkMs + s->receiveMs + s->queueMs + s->submitMs + s->displayMs;
+
+    [self updateDisplayWindowForStats:stats];
+    if (_displayWindow.available) {
+        s->hasDisplay = YES;
+        s->displayFrames = _displayWindow.totalFrames;
+        s->displaySkipped = _displayWindow.droppedFrames;
+        s->displayCorrupted = _displayWindow.corruptedFrames;
+        s->displayDirect = _displayWindow.directFrames;
+        long shown = s->displayFrames - s->displaySkipped;
+        if (shown > 0) {
+            s->hasDisplayDelay = YES;
+            s->displayDelayMs = _displayWindow.accumulatedDelayS * 1000.0 / shown;
+        }
+    }
     return YES;
+}
+
+// Turns the renderer's running counters into figures for the latest statistics window. The
+// counters are read asynchronously, so each window uses the newest reading available.
+- (void) updateDisplayWindowForStats:(const video_stats_t*)stats {
+    [_renderer refreshDisplayMetrics];
+    if (stats->endTime == _displayWindowEnd) {
+        return;
+    }
+    _displayWindowEnd = stats->endTime;
+    memset(&_displayWindow, 0, sizeof(_displayWindow));
+
+    DisplayMetrics now = _renderer.displayMetrics;
+    if (!now.available || now.readAt == _displayBase.readAt) {
+        // Nothing new since the previous window; the next one covers both.
+        return;
+    }
+    if (_displayBase.available) {
+        DisplayMetrics from = _displayBase;
+        if (now.generation != from.generation || now.totalFrames < from.totalFrames) {
+            // A replaced display layer starts its counters from zero.
+            memset(&from, 0, sizeof(from));
+        }
+        _displayWindow.available = YES;
+        _displayWindow.totalFrames = now.totalFrames - from.totalFrames;
+        _displayWindow.droppedFrames = MAX(0, now.droppedFrames - from.droppedFrames);
+        _displayWindow.corruptedFrames = MAX(0, now.corruptedFrames - from.corruptedFrames);
+        _displayWindow.directFrames = MAX(0, now.directFrames - from.directFrames);
+        _displayWindow.accumulatedDelayS = MAX(0, now.accumulatedDelayS - from.accumulatedDelayS);
+    }
+    _displayBase = now;
 }
 
 - (NSString*) pipelineName {
@@ -318,6 +374,10 @@ static id TelemetryNumber(double value, int decimals) {
         if (s.lateFrames > 0) {
             append([NSString stringWithFormat:@" · %d late", s.lateFrames], s.lateFrames < 3 ? fair : poor, font);
         }
+        if (s.hasDisplay && s.displaySkipped > 0) {
+            // Frames the iPad decoded or received but never showed: visible as stutter.
+            append([NSString stringWithFormat:@" · %ld skipped", s.displaySkipped], s.displaySkipped < 3 ? fair : poor, font);
+        }
         if (hasHostLatency && hostMaxMs > 30) {
             append([NSString stringWithFormat:@" · PC %.0f ms", hostMaxMs], fair, font);
         }
@@ -357,6 +417,22 @@ static id TelemetryNumber(double value, int decimals) {
            refreshHz + 1 >= _config.frameRate ? plain : fair, font);
     append([NSString stringWithFormat:@" · max gap %.1f ms (host %.1f)\n", gapMaxMs, s.hostGapMaxMs],
            (_config.frameRate > 0 && gapMaxMs > 2500.0 / _config.frameRate) ? fair : plain, font);
+
+    // Display: the system video renderer's own counters (iOS 17.4+).
+    if (s.hasDisplay) {
+        long shown = MAX(0, s.displayFrames - s.displaySkipped);
+        append(@"Display  ", muted, font);
+        append([NSString stringWithFormat:@"%ld shown", shown], plain, font);
+        append([NSString stringWithFormat:@" · skipped %ld", s.displaySkipped],
+               s.displaySkipped == 0 ? good : (s.displaySkipped < 3 ? fair : poor), font);
+        if (s.displayCorrupted > 0) {
+            append([NSString stringWithFormat:@" · corrupt %ld", s.displayCorrupted], poor, font);
+        }
+        // Overlays such as this meter keep frames off the direct path, so this reads
+        // lower while the meter is on screen.
+        append([NSString stringWithFormat:@" · direct %.0f%%\n", shown > 0 ? 100.0 * s.displayDirect / shown : 0],
+               muted, font);
+    }
 
     // Bitrate
     append(@"Bitrate  ", muted, font);
@@ -545,8 +621,18 @@ static id TelemetryNumber(double value, int decimals) {
             @"extra_delay_max_ms": TelemetryNumber(s.extraDelayMaxMs, 1),
             @"refresh_hz": TelemetryNumber(s.refreshHz, 1),
             @"display_ms": TelemetryNumber(s.displayMs, 2),
-            @"latency_ms": TelemetryNumber(s.totalMs, 2)
+            @"latency_ms": TelemetryNumber(s.totalMs, 2),
+            @"meter_visible": @(self.performanceMeterVisible)
         }];
+        if (s.hasDisplay) {
+            [record addEntriesFromDictionary:@{
+                @"display_frames": @(s.displayFrames),
+                @"display_skipped": @(s.displaySkipped),
+                @"display_corrupt": @(s.displayCorrupted),
+                @"display_direct": @(s.displayDirect),
+                @"display_delay_ms": s.hasDisplayDelay ? TelemetryNumber(s.displayDelayMs, 2) : [NSNull null]
+            }];
+        }
     }
     else if (_telemetryLastWindow > 0 && now - _telemetryLastWindow >= 2.0 && now - _telemetryLastStall >= 1.0) {
         // Statistics windows close only when frames arrive, so a missing window means

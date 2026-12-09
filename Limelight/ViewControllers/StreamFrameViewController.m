@@ -479,6 +479,7 @@
 
 #if !TARGET_OS_TV
 - (void)sendTelemetry {
+    _streamMan.performanceMeterVisible = _meterContainer != nil && !_meterContainer.hidden;
     [_streamMan sendTelemetryWithDisplayPixels:[_streamView videoContentPixelSize]
                                          input:[_streamView performanceInputValues]];
 }

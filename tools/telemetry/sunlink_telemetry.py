@@ -317,6 +317,16 @@ def drop_biased_fields(record):
     return record
 
 
+def display_direct_pct(record):
+    """Share of the frames the iPad showed that went to the panel without compositing
+    (iPadOS 17.4+ renderer counters; overlays such as the meter prevent it)."""
+    frames, skipped, direct = (record.get(k) for k in ("display_frames", "display_skipped", "display_direct"))
+    if not all(isinstance(v, (int, float)) for v in (frames, skipped, direct)):
+        return None
+    shown = frames - skipped
+    return round(100.0 * direct / shown, 1) if shown > 0 else None
+
+
 def compact(record):
     """The fields the dashboard draws, flattened."""
     record = drop_biased_fields(dict(record))
@@ -332,6 +342,12 @@ def compact(record):
             out[key] = record[key]
     if isinstance(record.get("queue_ms"), (int, float)) and isinstance(record.get("submit_ms"), (int, float)):
         out["queue_submit_ms"] = round(record["queue_ms"] + record["submit_ms"], 2)
+    for key in ("display_skipped", "display_corrupt", "display_delay_ms", "meter_visible"):
+        if key in record:
+            out[key] = record[key]
+    direct = display_direct_pct(record)
+    if direct is not None:
+        out["display_direct_pct"] = direct
     pointer = (record.get("input") or {}).get("pointer_hz")
     if pointer is not None:
         out["pointer_hz"] = pointer
@@ -746,6 +762,19 @@ def summarise(session, all_records):
         "telemetry_loss_pct": 100.0 * (expected - len(seqs)) / expected if expected else None,
         "end_error": ends[-1].get("error") if ends else None,
     }
+    # The iPad's own video renderer counters (Sunlink with iPadOS 17.4+). Frames it skipped
+    # were received but never shown. Direct display is split by whether the meter was on
+    # screen, because any overlay forces compositing.
+    shown_windows = [r for r in windows if isinstance(r.get("display_frames"), (int, float))]
+    s["display_windows"] = len(shown_windows)
+    s["display_skipped_per_min"] = (sum(numbers(shown_windows, "display_skipped")) / (len(shown_windows) / 60.0)
+                                    if shown_windows else None)
+    s["display_corrupt"] = int(sum(numbers(shown_windows, "display_corrupt")))
+    s["display_delay"] = numbers(shown_windows, "display_delay_ms")
+    for name, visible in (("display_direct_meter_off", False), ("display_direct_meter_on", True)):
+        group = [r for r in shown_windows if bool(r.get("meter_visible")) == visible]
+        shown = sum(r["display_frames"] - (r.get("display_skipped") or 0) for r in group)
+        s[name] = 100.0 * sum(numbers(group, "display_direct")) / shown if shown > 0 else None
     return s
 
 
@@ -756,6 +785,11 @@ def advice(s):
     rtt95, var95 = percentile(s["rtt"], 95), percentile(s["rtt_var"], 95)
     if stream.get("pipeline") != "immediate decode" and queue50 is not None and target and queue50 > 250.0 / target:
         tips.append(f"Queue median {queue50:.1f} ms: try Immediate Video Decode (Frame Pacing off).")
+    skipped = s.get("display_skipped_per_min")
+    if skipped is not None and skipped > 60 and stream.get("pipeline") == "immediate decode":
+        tips.append(f"The iPad skipped {skipped:.0f} received frames/min without showing them (frames that "
+                    "arrive together replace each other): if motion looks uneven, Frame Pacing (Smoothest Video) "
+                    "spaces them evenly at the cost of about one frame of latency.")
     ipad95, router95 = percentile(s["ping_ipad_max"], 95), percentile(s["ping_router_max"], 95)
     if ipad95 is not None and ipad95 > 40 and (router95 is None or router95 < 20):
         tips.append(f"Ping to the iPad reaches {ipad95:.0f} ms each second while the router stays fast: the iPad's "
@@ -899,6 +933,12 @@ def report(args):
                    f"GPU {fmt(percentile(s['gpu'], 50), 0)}/{fmt(percentile(s['gpu'], 95), 0)} %, "
                    f"CPU {fmt(percentile(s['cpu'], 50), 0)}/{fmt(percentile(s['cpu'], 95), 0)} %, "
                    f"GPU temperature max {fmt(max(s['gpu_temp'], default=None), 0)} °C.")
+        if s["display_windows"]:
+            out.append(f"- iPad video renderer: frames skipped (received, never shown) "
+                       f"{fmt(s['display_skipped_per_min'], 1)}/min, corrupt {s['display_corrupt']}; shown directly "
+                       f"without compositing {fmt(s['display_direct_meter_off'], 0, ' %')} with the meter hidden, "
+                       f"{fmt(s['display_direct_meter_on'], 0, ' %')} with it shown; renderer delay per frame p50 "
+                       f"{fmt(percentile(s['display_delay'], 50), 2)} ms, p95 {fmt(percentile(s['display_delay'], 95), 2)}.")
         out.append(f"- iPad: thermal max {fmt(s['thermal_max'], 0)} (0 nominal … 3 critical), "
                    f"Low Power Mode {'on' if s['low_power'] else 'off'}; pointer p50 "
                    f"{fmt(percentile(s['pointer'], 50), 0)} Hz while moving; telemetry datagrams lost "
@@ -952,6 +992,7 @@ def simulate(args):
         rtt = random.choice([3, 4, 4, 5, 6, 12])
         queue = random.uniform(0.1, 0.9)
         dropped = 1 if random.random() < 0.05 else 0
+        skipped = random.choice([0, 0, 0, 1, 2])
         send({"type": "window", "interval_s": 1.0, "fps": round(random.uniform(117, 120), 2),
               "mbps": round(random.uniform(40, 95), 2), "frames": 120, "received": 120 - dropped,
               "dropped": dropped, "submitted": 120 - dropped, "idr": dropped, "loss_pct": round(dropped / 1.2, 3),
@@ -962,6 +1003,9 @@ def simulate(args):
               "submit_ms": 0.12, "submit_max_ms": 0.4, "gap_max_ms": round(random.uniform(9, 14), 2),
               "refresh_hz": 120.0, "display_ms": 4.17,
               "latency_ms": round(host + rtt / 2 + 1.6 + queue + 0.12 + 4.17, 2),
+              "meter_visible": i % 20 < 5, "display_frames": 120 - dropped, "display_skipped": skipped,
+              "display_corrupt": 0, "display_direct": 0 if i % 20 < 5 else 120 - dropped - skipped,
+              "display_delay_ms": round(random.uniform(0.5, 3.0), 2),
               "input": {"mode": "Native Desktop Mode", "absolute": True, "pointer_hz": random.choice([0, 118, 120]),
                         "host_cursor": "hidden by Sunlink (stock shortcut)"}})
         if i == count // 2:

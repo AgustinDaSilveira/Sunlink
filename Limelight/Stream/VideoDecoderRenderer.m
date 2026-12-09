@@ -46,6 +46,15 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     NSLock* _layerLock;
     BOOL _layerReinitPending;
     int _maximumDisplayRate;
+
+    // The layer's AVSampleBufferVideoRenderer on iOS/tvOS 17 and later, which accepts frames
+    // from any thread. Typed id because the class is newer than the deployment target.
+    id _videoRenderer;
+    unsigned int _layerGeneration;
+
+    // Display metrics are only touched on the main thread.
+    DisplayMetrics _displayMetrics;
+    CFTimeInterval _metricsRequestedAt;
 }
 
 @synthesize immediateSubmit = _immediateSubmit;
@@ -66,7 +75,13 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     // Hide the layer until we get an IDR frame. This ensures we
     // can see the loading progress label as the stream is starting.
     displayLayer.hidden = YES;
-    
+
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
+        _videoRenderer = displayLayer.sampleBufferRenderer;
+    }
+    // The renderer's counters start again from zero with the new layer.
+    _layerGeneration++;
+
     [_view installVideoDisplayLayer:displayLayer];
     
     if (formatDesc != nil) {
@@ -168,6 +183,71 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 - (void)stop
 {
     [_displayLink invalidate];
+}
+
+- (DisplayMetrics)displayMetrics
+{
+    return _displayMetrics;
+}
+
+- (void)refreshDisplayMetrics
+{
+    if (@available(iOS 17.4, tvOS 17.4, *)) {
+        // One request at a time; one that never completes is abandoned after two seconds.
+        CFTimeInterval now = CACurrentMediaTime();
+        if (_metricsRequestedAt > 0 && now - _metricsRequestedAt < 2.0) {
+            return;
+        }
+
+        [_layerLock lock];
+        AVSampleBufferVideoRenderer* renderer = _videoRenderer;
+        unsigned int generation = _layerGeneration;
+        [_layerLock unlock];
+        if (renderer == nil) {
+            return;
+        }
+
+        _metricsRequestedAt = now;
+        [renderer loadVideoPerformanceMetricsWithCompletionHandler:^(AVVideoPerformanceMetrics* metrics) {
+            DisplayMetrics reading;
+            memset(&reading, 0, sizeof(reading));
+            if (metrics != nil) {
+                reading.available = YES;
+                reading.generation = generation;
+                reading.totalFrames = metrics.totalNumberOfFrames;
+                reading.droppedFrames = metrics.numberOfDroppedFrames;
+                reading.corruptedFrames = metrics.numberOfCorruptedFrames;
+                reading.directFrames = metrics.numberOfFramesDisplayedUsingOptimizedCompositing;
+                reading.accumulatedDelayS = metrics.totalAccumulatedFrameDelay;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self->_metricsRequestedAt = 0;
+                if (reading.available) {
+                    DisplayMetrics stamped = reading;
+                    stamped.readAt = CACurrentMediaTime();
+                    self->_displayMetrics = stamped;
+                }
+            });
+        }];
+    }
+}
+
+// The layer's own status and error describe the same renderer on iOS 17 and later, where
+// Apple recommends asking the renderer.
+- (BOOL)renderingFailedLocked
+{
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
+        return ((AVSampleBufferVideoRenderer*)_videoRenderer).status == AVQueuedSampleBufferRenderingStatusFailed;
+    }
+    return displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed;
+}
+
+- (NSError*)renderingErrorLocked
+{
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
+        return ((AVSampleBufferVideoRenderer*)_videoRenderer).error;
+    }
+    return displayLayer.error;
 }
 
 #define NALU_START_PREFIX_SIZE 3
@@ -602,16 +682,16 @@ static const uint8_t kProbe444PPS[] = {
     }
     
     // Check for previous decoder errors before doing anything
-    if (displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+    if ([self renderingFailedLocked]) {
         if ([NSThread isMainThread]) {
-            Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+            Log(LOG_E, @"Display layer rendering failed: %@", [self renderingErrorLocked]);
 
             // Recreate the display layer. We are on the main thread and
             // already hold the layer lock, so this is safe to do right here.
             [self reinitializeDisplayLayer];
         }
         else if (!_layerReinitPending) {
-            Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+            Log(LOG_E, @"Display layer rendering failed: %@", [self renderingErrorLocked]);
 
             // The layer belongs to the view hierarchy, so replace it on the main thread.
             // Frames keep requesting an IDR frame until the new layer is installed.
@@ -705,8 +785,15 @@ static const uint8_t kProbe444PPS[] = {
     }
 #endif
 
-    // Enqueue the next frame
-    [self->displayLayer enqueueSampleBuffer:sampleBuffer];
+    // Enqueue the next frame. With Immediate Video Decode this runs on moonlight-common-c's
+    // decoder thread, and the layer's video renderer is the interface Apple documents as
+    // safe to feed from a background thread.
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
+        [(AVSampleBufferVideoRenderer*)_videoRenderer enqueueSampleBuffer:sampleBuffer];
+    }
+    else {
+        [self->displayLayer enqueueSampleBuffer:sampleBuffer];
+    }
     
     if (du->frameType == FRAME_TYPE_IDR) {
         AVSampleBufferDisplayLayer* layer = self->displayLayer;
