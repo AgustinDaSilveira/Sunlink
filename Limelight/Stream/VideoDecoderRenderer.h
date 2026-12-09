@@ -41,6 +41,8 @@ typedef struct {
 // YES when this device decodes HEVC RExt 4:4:4 (8-bit) in hardware. Probed once with a
 // built-in parameter set; needs iOS/tvOS 17 to rule out a software decoder.
 + (BOOL)supportsHardwareHEVC444;
+// The same for HEVC RExt 4:4:4 10-bit.
++ (BOOL)supportsHardwareHEVC444TenBit;
 
 // YES when moonlight-common-c submits frames directly from its decoder thread.
 @property(nonatomic, readonly) BOOL immediateSubmit;

@@ -46,6 +46,9 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     // without compositing (none did in 4:2:0). Only requested when the device decodes
     // HEVC 4:4:4 in hardware.
     settings.fullChroma = ReadValue(values, @"fullChroma", YES, 0, 1);
+    // 8-bit limited-range video leaves about 220 steps per channel, which shows as bands in
+    // dark gradients. Sunshine encodes 10 bits without HDR unless the PC's display is in HDR.
+    settings.deepColor = ReadValue(values, @"deepColor", YES, 0, 1);
     settings.telemetry = ReadValue(values, @"telemetry", YES, 0, 1);
     settings.wifiWarning = ReadValue(values, @"wifiWarning", YES, 0, 1);
     return settings;
@@ -74,6 +77,7 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
         @"meterStyle": @(self.meterStyle),
         @"immediateVideo": @(self.immediateVideo),
         @"fullChroma": @(self.fullChroma),
+        @"deepColor": @(self.deepColor),
         @"telemetry": @(self.telemetry),
         @"wifiWarning": @(self.wifiWarning)
     } forKey:MouseSettingsKey];

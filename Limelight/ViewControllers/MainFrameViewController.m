@@ -709,12 +709,34 @@ static NSMutableSet* hostList;
     }
 #endif
 
+    // Ask Sunshine to switch the PC's display to HDR only when the user wants HDR. A 10-bit
+    // format alone does not need it (see deepColor below).
+    _streamConfig.requestHdr = streamSettings.enableHdr && (AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10) != 0;
+
 #if !TARGET_OS_TV
+    MouseInputSettings *mouseSettings = [MouseInputSettings load];
+    // 10-bit colour without HDR: Sunshine encodes 10 bits whenever the format is 10-bit and
+    // only sends HDR when the PC's display is in HDR, so 8-bit banding in gradients goes away.
+    if (mouseSettings.deepColor) {
+        if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_H265) && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
+            _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
+        }
+#if defined(__IPHONE_16_0)
+        // AV1 Main profile includes 10-bit, so a hardware AV1 decoder handles it.
+        if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_AV1_MAIN8) && VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
+            _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
+        }
+#endif
+    }
     // Full colour resolution keeps coloured text crisp. Sunshine encodes it as HEVC RExt
-    // when its encoder supports it and otherwise falls back to 4:2:0.
-    if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_H265) && [MouseInputSettings load].fullChroma &&
+    // when its encoder supports it and otherwise falls back to 4:2:0. moonlight-common-c
+    // prefers 4:4:4 10-bit, then 10-bit 4:2:0, then 4:4:4 8-bit.
+    if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_H265) && mouseSettings.fullChroma &&
         [VideoDecoderRenderer supportsHardwareHEVC444]) {
         _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265_REXT8_444;
+        if (mouseSettings.deepColor && [VideoDecoderRenderer supportsHardwareHEVC444TenBit]) {
+            _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265_REXT10_444;
+        }
     }
 #endif
 }

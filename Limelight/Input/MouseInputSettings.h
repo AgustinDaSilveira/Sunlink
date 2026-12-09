@@ -45,6 +45,10 @@ typedef NS_ENUM(NSInteger, PerformanceMeterStyle) {
 // Asks the PC for full colour resolution (HEVC RExt 4:4:4, 8-bit) when this device decodes
 // it in hardware. Keeps coloured text crisp; applies to the next connection.
 @property(nonatomic) BOOL fullChroma;
+// Asks the PC for 10-bit colour without HDR (HEVC Main 10, AV1 10-bit, or HEVC RExt 4:4:4
+// 10-bit together with fullChroma when this device decodes it in hardware). Removes banding
+// in smooth gradients; applies to the next connection.
+@property(nonatomic) BOOL deepColor;
 // Sends the meter figures to the PC once per statistics window (UDP port 48100).
 @property(nonatomic) BOOL telemetry;
 // Shows a short warning when the network keeps delaying frames (unstable Wi-Fi).

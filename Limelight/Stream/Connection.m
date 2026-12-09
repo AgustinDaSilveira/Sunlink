@@ -570,6 +570,12 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     _streamConfig.fps = config.frameRate;
     _streamConfig.bitrate = config.bitRate;
     _streamConfig.supportedVideoFormats = config.supportedVideoFormats;
+    // The PC's desktop is sRGB, whose primaries are Rec. 709's. The default (Rec. 601) tags
+    // the stream with SMPTE C primaries, which the iPad's colour management converts slightly
+    // differently. VideoToolbox reads the colour space from the stream itself. HDR streams
+    // use Rec. 2020 regardless.
+    _streamConfig.colorSpace = COLORSPACE_REC_709;
+    _streamConfig.colorRange = COLOR_RANGE_LIMITED;
     _streamConfig.audioConfiguration = config.audioConfiguration;
     
     // Since we require iOS 12 or above, we're guaranteed to be running

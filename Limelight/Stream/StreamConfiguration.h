@@ -29,6 +29,9 @@
 @property BOOL swapABXYButtons;
 @property int audioConfiguration;
 @property int supportedVideoFormats;
+// Asks the host to switch its display to HDR (hdrMode in the launch request). Separate from
+// the 10-bit formats, which Sunshine also encodes as 10-bit SDR.
+@property BOOL requestHdr;
 @property BOOL multiController;
 @property BOOL useFramePacing;
 @property BOOL immediateVideo;

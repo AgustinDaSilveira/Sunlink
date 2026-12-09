@@ -236,6 +236,10 @@
     else {
         [self addLabel:@"Sharper Text (YUV 4:4:4) is unavailable: this device does not decode HEVC 4:4:4 in hardware."];
     }
+    [self addSwitch:@"Smooth Gradients (10-bit)" key:@"deepColor" rebuild:NO];
+    [self addLabel:[VideoDecoderRenderer supportsHardwareHEVC444TenBit] || ![VideoDecoderRenderer supportsHardwareHEVC444]
+        ? @"Streams 10-bit colour without turning on HDR, so dark gradients and shadows show no bands. On by default; needs HEVC or AV1. Applies to the next connection."
+        : @"Streams 10-bit colour without turning on HDR, so dark gradients and shadows show no bands. On by default; needs HEVC or AV1. This iPad cannot decode 4:4:4 at 10 bits, so this setting takes priority over Sharper Text. Applies to the next connection."];
     [self addSwitch:@"Warn About Unstable Wi-Fi" key:@"wifiWarning" rebuild:NO];
     [self addLabel:@"Shows a short notice when the network keeps delaying video frames, which usually means a weak Wi-Fi signal on the iPad."];
     [self addSwitch:@"Send Stats to PC" key:@"telemetry" rebuild:NO];

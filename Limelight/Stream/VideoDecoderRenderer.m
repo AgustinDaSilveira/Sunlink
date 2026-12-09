@@ -270,38 +270,77 @@ static const uint8_t kProbe444PPS[] = {
     0x44, 0x01, 0xc0, 0xad, 0xc6, 0x0c, 0x03, 0x32, 0x40
 };
 
+// The same for HEVC RExt 4:4:4 10-bit (hevc_nvenc, yuv444p10le, 256x256).
+static const uint8_t kProbe444TenBitVPS[] = {
+    0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00,
+    0x9c, 0x08, 0x00, 0x00, 0x03, 0x00, 0x00, 0x3f, 0x95, 0x40, 0x90
+};
+static const uint8_t kProbe444TenBitSPS[] = {
+    0x42, 0x01, 0x01, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00, 0x9c, 0x08, 0x00,
+    0x00, 0x03, 0x00, 0x00, 0x3f, 0x90, 0x01, 0x01, 0x00, 0x80, 0x9b, 0x2c,
+    0xaa, 0x94, 0x84, 0x23, 0x22, 0xfe, 0x86, 0x02, 0x02, 0x00, 0x00, 0x03,
+    0x00, 0x02, 0x00, 0x00, 0x03, 0x00, 0x3c, 0xc0, 0x0b, 0xbc, 0xa2, 0x00,
+    0x02, 0x49, 0xf0, 0x00, 0x01, 0xe8, 0x48, 0x08
+};
+static const uint8_t kProbe444TenBitPPS[] = {
+    0x44, 0x01, 0xc0, 0xac, 0xc6, 0x0c, 0x03, 0x32, 0x40
+};
+
+// Asks VideoToolbox for a hardware decoder of the stream these parameter sets describe.
+static BOOL ProbeHardwareHEVC(const uint8_t* vps, size_t vpsSize, const uint8_t* sps, size_t spsSize,
+                              const uint8_t* pps, size_t ppsSize, NSString* label)
+{
+    if (!VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
+        return NO;
+    }
+    // Without this key VideoToolbox may fall back to a software decoder, which cannot
+    // keep up with a full-screen stream.
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
+        const uint8_t* sets[] = {vps, sps, pps};
+        const size_t sizes[] = {vpsSize, spsSize, ppsSize};
+        CMVideoFormatDescriptionRef format = NULL;
+        OSStatus status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(kCFAllocatorDefault, 3, sets, sizes,
+                                                                              NAL_LENGTH_PREFIX_SIZE, NULL, &format);
+        if (status != noErr || format == NULL) {
+            Log(LOG_W, @"%@ probe: format description failed: %d", label, (int)status);
+            return NO;
+        }
+        BOOL supported = NO;
+        NSDictionary* specification = @{(__bridge NSString*)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
+        VTDecompressionSessionRef session = NULL;
+        status = VTDecompressionSessionCreate(kCFAllocatorDefault, format, (__bridge CFDictionaryRef)specification,
+                                              NULL, NULL, &session);
+        if (status == noErr && session != NULL) {
+            supported = YES;
+            VTDecompressionSessionInvalidate(session);
+            CFRelease(session);
+        }
+        CFRelease(format);
+        Log(LOG_I, @"%@ hardware decode: %@ (%d)", label, supported ? @"available" : @"unavailable", (int)status);
+        return supported;
+    }
+    return NO;
+}
+
 + (BOOL)supportsHardwareHEVC444
 {
     static BOOL supported = NO;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        if (!VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
-            return;
-        }
-        // Without this key VideoToolbox may fall back to a software decoder, which cannot
-        // keep up with a full-screen stream.
-        if (@available(iOS 17.0, tvOS 17.0, *)) {
-            const uint8_t* sets[] = {kProbe444VPS, kProbe444SPS, kProbe444PPS};
-            const size_t sizes[] = {sizeof(kProbe444VPS), sizeof(kProbe444SPS), sizeof(kProbe444PPS)};
-            CMVideoFormatDescriptionRef format = NULL;
-            OSStatus status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(kCFAllocatorDefault, 3, sets, sizes,
-                                                                                  NAL_LENGTH_PREFIX_SIZE, NULL, &format);
-            if (status != noErr || format == NULL) {
-                Log(LOG_W, @"HEVC 4:4:4 probe: format description failed: %d", (int)status);
-                return;
-            }
-            NSDictionary* specification = @{(__bridge NSString*)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
-            VTDecompressionSessionRef session = NULL;
-            status = VTDecompressionSessionCreate(kCFAllocatorDefault, format, (__bridge CFDictionaryRef)specification,
-                                                  NULL, NULL, &session);
-            if (status == noErr && session != NULL) {
-                supported = YES;
-                VTDecompressionSessionInvalidate(session);
-                CFRelease(session);
-            }
-            CFRelease(format);
-            Log(LOG_I, @"HEVC 4:4:4 hardware decode: %@ (%d)", supported ? @"available" : @"unavailable", (int)status);
-        }
+        supported = ProbeHardwareHEVC(kProbe444VPS, sizeof(kProbe444VPS), kProbe444SPS, sizeof(kProbe444SPS),
+                                      kProbe444PPS, sizeof(kProbe444PPS), @"HEVC 4:4:4");
+    });
+    return supported;
+}
+
++ (BOOL)supportsHardwareHEVC444TenBit
+{
+    static BOOL supported = NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        supported = ProbeHardwareHEVC(kProbe444TenBitVPS, sizeof(kProbe444TenBitVPS),
+                                      kProbe444TenBitSPS, sizeof(kProbe444TenBitSPS),
+                                      kProbe444TenBitPPS, sizeof(kProbe444TenBitPPS), @"HEVC 4:4:4 10-bit");
     });
     return supported;
 }
