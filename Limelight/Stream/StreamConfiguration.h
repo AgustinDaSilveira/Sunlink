@@ -33,5 +33,8 @@
 @property BOOL useFramePacing;
 @property BOOL immediateVideo;
 @property NSData* serverCert;
+// YES when the host still had the app running and the stream resumed it, NO when the app
+// was launched afresh. Set by StreamManager before the connection starts.
+@property BOOL resumedRunningApp;
 
 @end

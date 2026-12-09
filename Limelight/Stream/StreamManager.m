@@ -170,11 +170,13 @@ static id TelemetryNumber(double value, int decimals) {
         if (![self resumeApp:hMan receiveSessionUrl:&sessionUrl]) {
             return;
         }
+        _config.resumedRunningApp = YES;
     } else {
         // Start app
         if (![self launchApp:hMan receiveSessionUrl:&sessionUrl]) {
             return;
         }
+        _config.resumedRunningApp = NO;
     }
     
     // Populate RTSP session URL from launch/resume response

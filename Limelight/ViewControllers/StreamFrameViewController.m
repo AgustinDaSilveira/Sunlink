@@ -668,6 +668,7 @@
             self->_mouseStreamConnected = YES;
             self->_supportsRemoteCursorCapture = (LiGetHostFeatureFlags() & ML_CURSOR_CAPTURE_FEATURE) != 0;
             self->_stockSunshineHost = [self hostIsStockSunshine];
+            [self forgetStaleStockCursorState];
             [self updateRemoteCursorCapture];
             [self updateMouseInputAvailability];
         }
@@ -1034,6 +1035,22 @@
 - (NSString *)stockCursorStateKey {
     NSString *uuid = self.streamConfig.hostUUID;
     return uuid.length > 0 ? uuid : self.streamConfig.host;
+}
+
+// Stock Sunshine keeps its cursor flag only while it runs, and a session whose link was lost
+// cannot restore the cursor on exit. A link lost with the host still up leaves the app
+// running, so the next stream resumes it. If the app had to be launched afresh instead, the
+// host most likely restarted (for example after a settings change) and draws its cursor
+// again, so a remembered "hidden" state would keep Sunlink from hiding it.
+- (void)forgetStaleStockCursorState {
+    if (!_stockSunshineHost || self.streamConfig.resumedRunningApp) {
+        return;
+    }
+    NSString *host = [self stockCursorStateKey];
+    if ([MouseInputSettings stockCursorHiddenForHost:host]) {
+        Log(LOG_I, @"Host launched the app afresh; assuming its cursor is visible again");
+        [MouseInputSettings setStockCursorHidden:NO forHost:host];
+    }
 }
 
 - (BOOL)wantsStockCursorHidden {
