@@ -177,6 +177,7 @@
 		B2AEC30226FD118000750011 /* MouseSettingsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MouseSettingsViewController.h; sourceTree = "<group>"; };
 		B2AEC30326FD118000750011 /* MouseSettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MouseSettingsViewController.m; sourceTree = "<group>"; };
 		B2AEC30426FD118000750011 /* MouseGeometry.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MouseGeometry.h; sourceTree = "<group>"; };
+		5A0C5C1E2F6B4D0000A1B2C3 /* OnScreenLayout.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OnScreenLayout.h; sourceTree = "<group>"; };
 		B2AEC30526FD118000750011 /* RemoteCursorCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RemoteCursorCapture.h; sourceTree = "<group>"; };
 		566E9D2B2770B23A00EF7BFE /* Moonlight v1.7.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "Moonlight v1.7.xcdatamodel"; sourceTree = "<group>"; };
 		693B3A9A218638CD00982F7B /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
@@ -519,6 +520,7 @@
 				B2AEC30526FD118000750011 /* RemoteCursorCapture.h */,
 				FB4678EB1A50C40900377732 /* OnScreenControls.h */,
 				FB4678EC1A50C40900377732 /* OnScreenControls.m */,
+				5A0C5C1E2F6B4D0000A1B2C3 /* OnScreenLayout.h */,
 				FB1A674B2131E65900507771 /* KeyboardSupport.h */,
 				FB1A674C2131E65900507771 /* KeyboardSupport.m */,
 				9897B6A0221260EF00966419 /* Controller.m */,

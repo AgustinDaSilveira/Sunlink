@@ -33,4 +33,12 @@ typedef NS_ENUM(NSInteger, OnScreenControlsLevel) {
 - (OnScreenControlsLevel) getLevel;
 - (void) show;
 
+#if !TARGET_OS_TV
+// Arranging the controls. While the editor is open, touches move and resize the controls
+// instead of sending input. Each controls level keeps its own saved layout.
+- (BOOL) canEditLayout;
+- (BOOL) beginEditingWithCompletion:(void (^)(void))completion;
+- (BOOL) isEditing;
+#endif
+
 @end

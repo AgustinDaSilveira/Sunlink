@@ -52,6 +52,19 @@
     [self dismissViewControllerAnimated:YES completion:self.onDone];
 }
 
+- (void)arrangeOnScreenControls {
+    void (^onDone)(void) = self.onDone;
+    void (^edit)(void) = self.editOnScreenControls;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (onDone) {
+            onDone();
+        }
+        if (edit) {
+            edit();
+        }
+    }];
+}
+
 - (void)toggleCapturedCursor {
     if (_toggleStockCursor && _toggleStockCursor()) {
         [self done];
@@ -220,6 +233,24 @@
         [self addSwitch:@"Invert Scrolling" key:@"invertScroll" rebuild:NO];
     }
     [self addSwitch:@"Input Diagnostics" key:@"diagnostics" rebuild:NO];
+
+    if (self.editOnScreenControls || self.onScreenControlsNote) {
+        UILabel *controls = [self labelWithText:@"On-Screen Controls"];
+        controls.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        [_rows addArrangedSubview:controls];
+        if (self.editOnScreenControls) {
+            UIButton *arrange = [UIButton buttonWithType:UIButtonTypeSystem];
+            arrange.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+            [arrange setTitle:@"Arrange On-Screen Controls" forState:UIControlStateNormal];
+            [arrange addTarget:self action:@selector(arrangeOnScreenControls) forControlEvents:UIControlEventTouchUpInside];
+            [arrange.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+            [_rows addArrangedSubview:arrange];
+            [self addLabel:@"Drag the controls to move them, and pinch or use the slider to resize them. Simple, Full and the layouts shown with a controller connected each keep their own arrangement."];
+        }
+        else {
+            [self addLabel:self.onScreenControlsNote];
+        }
+    }
 
     UILabel *performance = [self labelWithText:@"Performance"];
     performance.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];

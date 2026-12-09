@@ -212,6 +212,16 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 #endif
 }
 
+#if !TARGET_OS_TV
+- (BOOL) canEditOnScreenControls {
+    return [onScreenControls canEditLayout];
+}
+
+- (BOOL) editOnScreenControlsWithCompletion:(void (^)(void))completion {
+    return [onScreenControls beginEditingWithCompletion:completion];
+}
+#endif
+
 - (OnScreenControlsLevel) getCurrentOscState {
     if (onScreenControls == nil) {
         return OnScreenControlsLevelOff;
@@ -734,8 +744,12 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
 }
 
 - (void)sendStylusHoverEvent:(UIHoverGestureRecognizer*)gesture API_AVAILABLE(ios(13.0)) {
+    if ([onScreenControls isEditing]) {
+        // The Pencil is arranging the on-screen controls, not pointing at the PC.
+        return;
+    }
     uint8_t type;
-    
+
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan:
         case UIGestureRecognizerStateChanged:
@@ -1109,6 +1123,8 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
         return;
     }
 #endif
+    // A cancelled touch never ends, so release any on-screen button or stick it was holding.
+    [onScreenControls handleTouchUpEvent:touches];
     [touchHandler touchesCancelled:touches withEvent:event];
 #if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {

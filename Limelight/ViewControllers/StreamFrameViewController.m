@@ -70,6 +70,7 @@
     BOOL _remoteCursorShapeSubscribed;
     BOOL _stockSunshineHost;
     BOOL _stockCursorLinkLost;
+    BOOL _editingOnScreenControls;
 #endif
     UIView *_meterContainer;
     UILabel *_meterLabel;
@@ -1033,7 +1034,9 @@
         UIWindowScene *scene = self.view.window.windowScene;
         active = active && (!scene || scene.activationState == UISceneActivationStateForegroundActive);
     }
-    [self setMouseInputAvailable:_mouseStreamConnected && !_mouseSettingsOpen && self.view.window.isKeyWindow && active];
+    // The on-screen controls editor takes the pointer too, so nothing reaches the PC while it is open.
+    [self setMouseInputAvailable:_mouseStreamConnected && !_mouseSettingsOpen && !_editingOnScreenControls &&
+                                 self.view.window.isKeyWindow && active];
 }
 
 - (void)finishMouseSession {
@@ -1160,7 +1163,7 @@
 }
 
 - (void)openMouseInputSettings {
-    if (!_mouseStreamConnected || _mouseSettingsOpen || self.presentedViewController) {
+    if (!_mouseStreamConnected || _mouseSettingsOpen || _editingOnScreenControls || self.presentedViewController) {
         return;
     }
     _mouseSettingsOpen = YES;
@@ -1196,7 +1199,49 @@
     } apply:^{
         [weakSelf applyMouseSettings];
     } toggleStockCursor:toggleStockCursor];
+    MouseSettingsViewController *settings = (MouseSettingsViewController *)navigation.viewControllers.firstObject;
+    if ([_streamView canEditOnScreenControls]) {
+        settings.editOnScreenControls = ^{
+            [weakSelf editOnScreenControls];
+        };
+    }
+    else if (_settings.absoluteTouchMode) {
+        settings.onScreenControlsNote = @"On-screen controls are off while Touch Mode is Touchscreen. Choose Touchpad in Settings to use and arrange them.";
+    }
+    else if ([_settings.onscreenControls integerValue] == OnScreenControlsLevelOff) {
+        settings.onScreenControlsNote = @"On-screen controls are off. Turn them on in Settings to arrange them.";
+    }
+    else {
+        // Auto hides them while a keyboard, a mouse or a complete controller is connected.
+        settings.onScreenControlsNote = @"On-screen controls are hidden because a keyboard, mouse or game controller is connected. Choose Simple or Full in Settings to keep them on screen.";
+    }
     [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (void)editOnScreenControls {
+    if (_editingOnScreenControls || !_mouseStreamConnected || self.presentedViewController) {
+        return;
+    }
+    // Edge swipes would leave the stream or reopen the settings while dragging a control.
+    _editingOnScreenControls = YES;
+    _exitSwipeRecognizer.enabled = NO;
+    _mouseSettingsSwipeRecognizer.enabled = NO;
+    [self updateMouseInputAvailability];
+    __weak StreamFrameViewController *weakSelf = self;
+    BOOL started = [_streamView editOnScreenControlsWithCompletion:^{
+        [weakSelf onScreenControlsEditingEnded];
+    }];
+    if (!started) {
+        [self onScreenControlsEditingEnded];
+    }
+}
+
+- (void)onScreenControlsEditingEnded {
+    _editingOnScreenControls = NO;
+    _exitSwipeRecognizer.enabled = YES;
+    _mouseSettingsSwipeRecognizer.enabled = YES;
+    [self updateMouseInputAvailability];
+    [_streamView becomeFirstResponder];
 }
 
 - (NSArray<UIKeyCommand*>*)keyCommands {

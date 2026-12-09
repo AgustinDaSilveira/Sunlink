@@ -91,6 +91,19 @@ Para encender monitores usa la misma API que Sunshine usa para apagarlos (`SetDi
 
 El registro queda en `%LOCALAPPDATA%\Sunlink\display.log`. Cada cambio de disposición reinicia la captura de Sunshine, así que el iPad puede mostrar un corte breve al conectar. Las ventanas que estaban en los monitores apagados pueden quedar en el iPad. Si se cambian a mano las pantallas durante la sesión, el script vuelve a aplicar su disposición. Con tres pantallas, la GPU compone más píxeles, y las frecuencias distintas (360, 144 y 120 Hz) pueden causar tirones. Si aparecen, probá bajar el monitor secundario a 120 Hz y guardá de nuevo la disposición.
 
+## Controles en pantalla personalizables
+
+Durante una sesión con los controles en pantalla visibles, abre **Mouse Input Mode** (borde derecho o **⌘⇧M**) y toca **Arrange On-Screen Controls**. La hoja se cierra y aparece el editor sobre el stream. Mientras está abierto, ni los toques ni el mouse, el trackpad o el Pencil llegan a la PC.
+
+- Arrastra un control para moverlo; un toque que se desplaza menos de 5 pt solo lo selecciona. El D-pad, los botones A B X Y y cada stick se mueven como un grupo; L1, R1, L2, R2, Start, Select, L3 y R3 se mueven por separado.
+- Toca un control para seleccionarlo (borde amarillo); un toque en un lugar vacío lo deselecciona. Para cambiar su tamaño entre 50 % y 250 %, pellizca sobre él (o en cualquier lugar si ya está seleccionado) o usa el deslizador **Size**.
+- Ningún control puede salir de la pantalla. La barra del editor se puede arrastrar si tapa un control.
+- **Done** guarda, **Cancel** descarta los cambios de esta edición y **Reset** vuelve a la disposición de fábrica (se guarda al tocar **Done**).
+
+Cada nivel guarda su propia disposición: **Simple**, **Full** y las variantes que **Auto** muestra con un mando conectado. Las posiciones se guardan como fracción del área del stream, así que se mantienen si cambia el tamaño de la pantalla. Con una disposición propia, la zona muerta que evita mover el mouse por error suma un margen de 15 pt (multiplicado por el tamaño) alrededor de cada control. Las franjas originales que llegan hasta el borde de la pantalla se conservan para los controles que siguen en su lugar (y cuyos vecinos de referencia tampoco se movieron). Sin disposición propia, los controles se ven y funcionan igual que antes.
+
+Si los controles no están visibles, la hoja explica por qué: están apagados, **Touch Mode** es **Touchscreen** (que los desactiva) o **Auto** los oculta porque hay un teclado, mouse o mando conectado. En ese caso elige **Simple** o **Full** en **Settings**.
+
 ## Arquitectura
 
 - **Entrada y presentación local.** `UIHoverGestureRecognizer` obtiene el hover en puntos. `UITouchTypeIndirectPointer` y `UIEvent.buttonMask` aportan posición y botón durante clics y arrastres. Se conserva el cursor del sistema en la opción nativa y UIKit recibe el movimiento sin solicitar pointer lock. `UIPointerInteraction` oculta el cursor en la zona de vídeo cuando se usa una capa alternativa o se desactiva **Local Cursor**. Las capas alternativas se actualizan desde el evento de entrada. [Apple, entrada de mouse y trackpad](https://developer.apple.com/videos/play/wwdc2020/10094/) · [API de puntero](https://developer.apple.com/documentation/uikit/integrating-pointer-interactions-into-your-ipad-app)
@@ -168,12 +181,16 @@ La firma se hace en Windows. Con una cuenta gratuita, renueva la firma cada siet
 | iPad como monitor extendido (2026-12-08) | Primera sesión real: el script, con la API antigua, no vio el ROG tras el cambio de Sunshine y Windows dejó la pantalla virtual a 800 × 600 y 30 Hz como principal; Sunshine no pudo restaurar (`ERROR_GEN_FAILURE` en su comprobación) hasta que se detuvo el script. Con `SetDisplayConfig`, en la PC del proyecto (ROG AUS27BC 2560 × 1440 a 360 Hz principal y ASUS AUS2420 1920 × 1080 a 144 Hz): partiendo de la pantalla virtual sola, como la deja Sunshine, `extend` encendió los dos monitores con sus modos y la pantalla virtual en (4480, 0) en 2 s, Windows aceptó la disposición y `restore` volvió a la normal. En la sesión real de las 23:06 con esta versión, `watch` extendió 3 s después de conectar, con la pantalla virtual a 2752 × 2064 y 120 Hz, y volvió a aplicar la disposición 4 veces sin fallos. Falta comprobar el cierre y la reversión de Sunshine con la disposición extendida. |
 | Color y franjas en el iPad (2026-12-08, IPA `a57b3b6`, HEVC 4:2:0 de 8 bits, Rec. 601 limitado) | Se comparó una captura del iPad (JPEG de 1600 × 1200 sin perfil de color) con los píxeles de la misma ventana de Chrome capturada en la PC con `PrintWindow`. En zonas planas los valores coinciden (barra de direcciones 40 y 40, barra de herramientas 60 y 59, fondo (6, 18, 25) y (5, 18, 26)). No hay cambio de gamma: el modelo de gamma 1,961 de Apple para Rec. 709 da un error medio de 6,3 niveles y el de la OETF inversa, de 16,9. El degradado del fondo baja de 38 a 19 en el canal verde en unos 840 px. Chrome lo suaviza alternando ±1 en cada escalón (75 % de vecinos iguales, 24,5 % a un nivel). Esa variación no sobrevive a la compresión de 8 bits en 4:2:0 y quedan franjas. En 10 bits el codificador conserva los valores intermedios. Apple no publica la profundidad de bits del panel (P3, 1000 nits SDR, 1600 nits HDR). |
 | Imagen desplazada hacia arriba (2026-12-09, captura del iPad de las 23:28) | Toda la imagen subía unos 10 pt sin cambiar de escala: la barra de tareas empezaba en la fila 1132 de 1200 en vez de la 1144, abajo quedaba una franja negra de unas 10 filas y arriba se cortaban los botones de las ventanas. El medidor seguía a 12 pt del borde, así que solo se movía el vídeo. Causa probable, con **Touch Mode** en Absolute: el `UIScrollView` del vídeo agregaba el área segura del indicador de inicio como margen y aceptaba el desplazamiento del trackpad y la rueda, así que sin zoom podía subir. Corregido sin probar en el iPad: márgenes en Never, desplazamiento y pellizco solo con los dedos, y sin zoom el desplazamiento vuelve a cero. |
+| Editor de controles en pantalla (2026-12-09) | `Tests/onscreen_layout_test.c` pasó con GCC 14.2 en Windows: límites de tamaño, controles que no salen de la pantalla, fracciones que se conservan en otra resolución y elección del control bajo el dedo cuando dos se solapan. El código Objective-C todavía no se compiló; faltan el build de Actions y la prueba en el iPad. |
 
 Para volver a ejecutar las pruebas C en Windows con GCC y MinGW, desde la raíz de Moonlight:
 
 ```powershell
 gcc -std=c11 -O2 -Wall -Wextra -Werror Tests/mouse_geometry_test.c -o "$env:TEMP/mouse_geometry_test.exe"
 & "$env:TEMP/mouse_geometry_test.exe"
+
+gcc -std=c11 -O2 -Wall -Wextra -Werror Tests/onscreen_layout_test.c -o "$env:TEMP/onscreen_layout_test.exe"
+& "$env:TEMP/onscreen_layout_test.exe"
 
 $common = "moonlight-common/moonlight-common-c"
 gcc -std=gnu11 -O2 -flto -fwhole-program -I "$common/src" -I "$common/enet/include" -I "$common/nanors" `
@@ -194,6 +211,7 @@ Usa un monitor virtual de Windows 11 y un stream de **2752 × 2064**, y activa *
 | Clics, arrastre y rueda | Botones izquierdo, derecho, central y laterales, doble clic, selección, arrastre hacia barras y liberación fuera del vídeo, desplazamiento vertical y horizontal, gestos de trackpad, toque y Apple Pencil. iPadOS debe entregar el evento para que Moonlight pueda reenviarlo. |
 | Ventana y ciclo de vida | Retrato, paisaje, Stage Manager, zoom y desplazamiento en modo de toque absoluto, desconexión y reconexión del dispositivo, pérdida de foco y cambios de modo durante el streaming. |
 | DXGI, WGC y cursor de Windows | Ausencia de doble cursor, restauración al cambiar de modo o cortar la red, formas de apps y cursores personalizados. Las animaciones de Windows se representan con un fotograma fijo y pueden cambiar si cambia su handle. |
+| Controles en pantalla | Con **Touch Mode** en **Touchpad** y controles **Full**: mover y agrandar cada grupo, pellizcar, **Cancel**, **Reset** y **Done**. Que nada llegue a la PC durante la edición, que la disposición siga igual al reconectar y que los sticks y el D-pad agrandados respondan en todo su círculo. Sin disposición propia, todo igual que antes. |
 | Vídeo y red | Repite a 30, 60 y 120 FPS y con retardos de 20, 50, 100 y 200 ms. Durante congestión o vídeo congelado, compara la reacción inmediata del cursor nativo con el tiempo de respuesta de Windows. |
 
 Las cifras de la prueba de geometría corresponden al espacio de referencia del protocolo. La coincidencia con píxeles de un monitor real, la cadencia efectiva de ProMotion y la latencia percibida quedan por medir en el iPad.
@@ -202,9 +220,9 @@ Las cifras de la prueba de geometría corresponden al espacio de referencia del 
 
 | Checkout | Archivos |
 | --- | --- |
-| Moonlight iOS | `Limelight/Input/{ControllerSupport.h,ControllerSupport.m,StreamView.h,StreamView.m,MouseGeometry.h,MouseInputSettings.h,MouseInputSettings.m,RemoteCursorCapture.h}` |
+| Moonlight iOS | `Limelight/Input/{ControllerSupport.h,ControllerSupport.m,StreamView.h,StreamView.m,MouseGeometry.h,MouseInputSettings.h,MouseInputSettings.m,RemoteCursorCapture.h,OnScreenControls.h,OnScreenControls.m,OnScreenLayout.h}` |
 | Moonlight iOS | `Limelight/Stream/{Connection.h,Connection.m,ConnectionCallbacks.h,StreamConfiguration.h,StreamManager.h,StreamManager.m,VideoDecoderRenderer.h,VideoDecoderRenderer.m}` |
 | Moonlight iOS | `Limelight/ViewControllers/{MainFrameViewController.m,SettingsViewController.m,StreamFrameViewController.m,MouseSettingsViewController.h,MouseSettingsViewController.m}`, `Moonlight.xcodeproj/project.pbxproj` |
-| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `tools/telemetry/{sunlink_telemetry.py,dashboard.html}`, `tools/display/{sunlink_display.py,make_icon.py,desktop-extended.png}`, `docs/mouse-input.md` |
+| Moonlight iOS | `Tests/{mouse_geometry_test.c,mouse_queue_test.c,onscreen_layout_test.c}`, `patches/moonlight-common-c-cursor-shape.patch`, `tools/telemetry/{sunlink_telemetry.py,dashboard.html}`, `tools/display/{sunlink_display.py,make_icon.py,desktop-extended.png}`, `docs/mouse-input.md` |
 | moonlight-common-c | Revisión base `421bd74e`. Parche opcional sobre `src/{ControlStream.c,Limelight.h}`. |
 | Sunshine | `src/{cursor_capture.h,input.cpp,rtsp.cpp,stream.cpp}`, `src/platform/windows/{cursor_shape.h,display_base.cpp}`, `tests/unit/test_cursor_capture.cpp` |

@@ -35,6 +35,10 @@
 - (CGSize) videoContentPixelSize;
 
 #if !TARGET_OS_TV
+// Opens the editor that moves and resizes the on-screen controls. Returns NO when no
+// controls are showing. The completion runs when the user taps Done or Cancel.
+- (BOOL) canEditOnScreenControls;
+- (BOOL) editOnScreenControlsWithCompletion:(void (^)(void))completion;
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
 - (void) applyMouseSettings:(MouseInputSettings*)settings;
 - (void) setMouseInputActive:(BOOL)active;
