@@ -245,6 +245,18 @@
         [_scrollView setShowsVerticalScrollIndicator:NO];
         [_scrollView setDelegate:self];
         [_scrollView setMaximumZoomScale:10.0f];
+        // The stream covers the whole screen, so safe areas must not inset it. With the
+        // automatic adjustment the home indicator inset let the unzoomed stream scroll up,
+        // which cut off the top of the PC's desktop and left a black band at the bottom.
+        _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+#if !TARGET_OS_TV
+        // Only fingers pan and zoom the stream. Mouse wheels, trackpad scrolling and trackpad
+        // pinches belong to the PC; by default a scroll view also consumes them.
+        if (@available(iOS 13.4, *)) {
+            _scrollView.panGestureRecognizer.allowedScrollTypesMask = 0;
+        }
+        _scrollView.pinchGestureRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
+#endif
         _scrollView.contentSize = _streamView.bounds.size;
         
         // Add StreamView inside a UIScrollView for absolute mode
@@ -289,6 +301,12 @@
 
 #if !TARGET_OS_TV
 - (void)scrollViewDidScroll:(UIScrollView*)scrollView {
+    // Unzoomed, the stream must stay where it is; any offset hides part of the desktop.
+    if (scrollView.zoomScale <= scrollView.minimumZoomScale && !scrollView.isDragging &&
+        !scrollView.isDecelerating && !scrollView.isZooming && !scrollView.isZoomBouncing &&
+        !CGPointEqualToPoint(scrollView.contentOffset, CGPointZero)) {
+        scrollView.contentOffset = CGPointZero;
+    }
     [_streamView updatePointerForVideoGeometry];
 }
 
