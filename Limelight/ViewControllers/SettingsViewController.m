@@ -282,8 +282,11 @@ BOOL isCustomResolution(CGSize res) {
 }
 
 - (void)openMouseInputSettings {
-    [self presentViewController:[MouseSettingsViewController navigationControllerWithHostCursorControl:nil done:nil apply:nil toggleStockCursor:nil]
-                       animated:YES completion:nil];
+    UINavigationController *navigation = [MouseSettingsViewController navigationControllerWithHostCursorControl:nil done:nil apply:nil toggleStockCursor:nil];
+    // The editor arranges the controls of a running stream, so say how to reach it from there.
+    MouseSettingsViewController *settings = (MouseSettingsViewController *)navigation.viewControllers.firstObject;
+    settings.onScreenControlsNote = @"To move and resize the on-screen controls, open this screen during a stream: swipe in from the right edge or press ⌘⇧M, then tap Arrange On-Screen Controls. Swiping in from the left edge ends the stream. The controls show when Touch Mode is Touchpad.";
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 
 - (void) touchModeChanged {

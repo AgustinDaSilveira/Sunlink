@@ -93,7 +93,7 @@ El registro queda en `%LOCALAPPDATA%\Sunlink\display.log`. Cada cambio de dispos
 
 ## Controles en pantalla personalizables
 
-Durante una sesión con los controles en pantalla visibles, abre **Mouse Input Mode** (borde derecho o **⌘⇧M**) y toca **Arrange On-Screen Controls**. La hoja se cierra y aparece el editor sobre el stream. Mientras está abierto, ni los toques ni el mouse, el trackpad o el Pencil llegan a la PC.
+Durante una sesión con los controles en pantalla visibles, abre **Mouse Input Mode** sin salir del stream (desliza desde el borde derecho o pulsa **⌘⇧M**; el borde izquierdo termina la sesión) y toca **Arrange On-Screen Controls**. Abierta desde **Settings** fuera de un stream, la hoja no muestra el editor y explica cómo llegar a él. La hoja se cierra y aparece el editor sobre el stream. Mientras está abierto, ni los toques ni el mouse, el trackpad o el Pencil llegan a la PC.
 
 - Arrastra un control para moverlo; un toque que se desplaza menos de 5 pt solo lo selecciona. El D-pad, los botones A B X Y y cada stick se mueven como un grupo; L1, R1, L2, R2, Start, Select, L3 y R3 se mueven por separado.
 - Toca un control para seleccionarlo (borde amarillo); un toque en un lugar vacío lo deselecciona. Para cambiar su tamaño entre 50 % y 250 %, pellizca sobre él (o en cualquier lugar si ya está seleccionado) o usa el deslizador **Size**.
