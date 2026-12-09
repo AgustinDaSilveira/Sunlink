@@ -23,9 +23,11 @@
 // returns a single line. Returns nil until the first complete one-second statistics window.
 - (NSAttributedString*) performanceMeterTextWithDisplayPixels:(CGSize)displayPixels input:(NSString*)inputSummary compact:(BOOL)compact;
 
-// Whether the performance meter is on screen, recorded with the telemetry because any
-// overlay keeps video frames off the direct display path. Main thread only.
+// Whether the performance meter is on screen, recorded with the telemetry because overlays
+// can keep video frames off the direct display path. Main thread only.
 @property(nonatomic) BOOL performanceMeterVisible;
+// Whether that meter is the one-line compact style rather than the full one.
+@property(nonatomic) BOOL performanceMeterCompact;
 
 // Telemetry for long-term analysis. Call on the main thread about twice per second: each
 // new statistics window, or a stall after two seconds without one, is sent as a JSON

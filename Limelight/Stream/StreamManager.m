@@ -430,8 +430,8 @@ static id TelemetryNumber(double value, int decimals) {
         if (s.displayCorrupted > 0) {
             append([NSString stringWithFormat:@" · corrupt %ld", s.displayCorrupted], poor, font);
         }
-        // Overlays such as this meter keep frames off the direct path, so this reads
-        // lower while the meter is on screen.
+        // On an iPad Pro, 4:4:4 frames mostly went direct even with this meter on screen,
+        // while 4:2:0 frames never did.
         append([NSString stringWithFormat:@" · direct %.0f%%\n", shown > 0 ? 100.0 * s.displayDirect / shown : 0],
                muted, font);
     }
@@ -624,7 +624,9 @@ static id TelemetryNumber(double value, int decimals) {
             @"refresh_hz": TelemetryNumber(s.refreshHz, 1),
             @"display_ms": TelemetryNumber(s.displayMs, 2),
             @"latency_ms": TelemetryNumber(s.totalMs, 2),
-            @"meter_visible": @(self.performanceMeterVisible)
+            @"meter_visible": @(self.performanceMeterVisible),
+            @"meter_style": !self.performanceMeterVisible ? @"off" :
+                            (self.performanceMeterCompact ? @"compact" : @"full")
         }];
         if (s.hasDisplay) {
             [record addEntriesFromDictionary:@{

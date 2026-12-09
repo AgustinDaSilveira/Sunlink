@@ -231,7 +231,7 @@
     [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. On by default; applies to the next connection when Frame Pacing is set to Lowest Latency."];
     if ([VideoDecoderRenderer supportsHardwareHEVC444]) {
         [self addSwitch:@"Sharper Text (YUV 4:4:4)" key:@"fullChroma" rebuild:NO];
-        [self addLabel:@"Streams full colour resolution so coloured text and thin lines stay crisp. Needs HEVC (Automatic or HEVC codec) and uses more bitrate. Applies to the next connection."];
+        [self addLabel:@"Streams full colour resolution so coloured text and thin lines stay crisp. On by default; needs HEVC (Automatic or HEVC codec) and uses more bitrate (150 to 200 Mbps for games). Applies to the next connection."];
     }
     else {
         [self addLabel:@"Sharper Text (YUV 4:4:4) is unavailable: this device does not decode HEVC 4:4:4 in hardware."];

@@ -42,8 +42,10 @@ static double ReadValue(NSDictionary *values, NSString *key, double fallback, do
     // On by default since tests on an iPad (2752x2064 at 120 FPS): about 12-16 ms estimated
     // latency instead of 24 ms with display-link decode, without faults. Needs Frame Pacing off.
     settings.immediateVideo = ReadValue(values, @"immediateVideo", YES, 0, 1);
-    // Off until 4:4:4 decoding has been tested on a device.
-    settings.fullChroma = ReadValue(values, @"fullChroma", NO, 0, 1);
+    // On by default since tests on an iPad Pro: stable, and most frames reached the panel
+    // without compositing (none did in 4:2:0). Only requested when the device decodes
+    // HEVC 4:4:4 in hardware.
+    settings.fullChroma = ReadValue(values, @"fullChroma", YES, 0, 1);
     settings.telemetry = ReadValue(values, @"telemetry", YES, 0, 1);
     settings.wifiWarning = ReadValue(values, @"wifiWarning", YES, 0, 1);
     return settings;

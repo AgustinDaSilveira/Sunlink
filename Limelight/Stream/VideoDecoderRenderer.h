@@ -28,7 +28,7 @@ typedef struct {
     long droppedFrames;
     long corruptedFrames;
     // Full-screen frames shown without compositing with other UI, the most direct path
-    // to the panel. Overlays such as the performance meter prevent it.
+    // to the panel.
     long directFrames;
     // Sum over displayed frames of the time between each frame's due time and its display.
     double accumulatedDelayS;

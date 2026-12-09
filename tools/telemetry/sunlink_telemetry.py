@@ -319,7 +319,7 @@ def drop_biased_fields(record):
 
 def display_direct_pct(record):
     """Share of the frames the iPad showed that went to the panel without compositing
-    (iPadOS 17.4+ renderer counters; overlays such as the meter prevent it)."""
+    (iPadOS 17.4+ renderer counters; overlays and the stream format can prevent it)."""
     frames, skipped, direct = (record.get(k) for k in ("display_frames", "display_skipped", "display_direct"))
     if not all(isinstance(v, (int, float)) for v in (frames, skipped, direct)):
         return None
@@ -342,7 +342,7 @@ def compact(record):
             out[key] = record[key]
     if isinstance(record.get("queue_ms"), (int, float)) and isinstance(record.get("submit_ms"), (int, float)):
         out["queue_submit_ms"] = round(record["queue_ms"] + record["submit_ms"], 2)
-    for key in ("display_skipped", "display_corrupt", "display_delay_ms", "meter_visible"):
+    for key in ("display_skipped", "display_corrupt", "display_delay_ms", "meter_visible", "meter_style"):
         if key in record:
             out[key] = record[key]
     direct = display_direct_pct(record)
@@ -771,10 +771,13 @@ def summarise(session, all_records):
                                     if shown_windows else None)
     s["display_corrupt"] = int(sum(numbers(shown_windows, "display_corrupt")))
     s["display_delay"] = numbers(shown_windows, "display_delay_ms")
-    for name, visible in (("display_direct_meter_off", False), ("display_direct_meter_on", True)):
-        group = [r for r in shown_windows if bool(r.get("meter_visible")) == visible]
-        shown = sum(r["display_frames"] - (r.get("display_skipped") or 0) for r in group)
-        s[name] = 100.0 * sum(numbers(group, "display_direct")) / shown if shown > 0 else None
+    # By meter state: "off", "compact" or "full" (records before meter_style only say "on").
+    s["display_direct_by_meter"] = {}
+    for record in shown_windows:
+        state = record.get("meter_style") or ("on" if record.get("meter_visible") else "off")
+        group = s["display_direct_by_meter"].setdefault(state, [0, 0])
+        group[0] += record.get("display_direct") or 0
+        group[1] += record["display_frames"] - (record.get("display_skipped") or 0)
     return s
 
 
@@ -934,10 +937,11 @@ def report(args):
                    f"CPU {fmt(percentile(s['cpu'], 50), 0)}/{fmt(percentile(s['cpu'], 95), 0)} %, "
                    f"GPU temperature max {fmt(max(s['gpu_temp'], default=None), 0)} °C.")
         if s["display_windows"]:
+            direct = ", ".join(f"meter {state} {fmt(100.0 * d / n if n else None, 0, ' %')}"
+                               for state, (d, n) in sorted(s["display_direct_by_meter"].items()))
             out.append(f"- iPad video renderer: frames skipped (received, never shown) "
                        f"{fmt(s['display_skipped_per_min'], 1)}/min, corrupt {s['display_corrupt']}; shown directly "
-                       f"without compositing {fmt(s['display_direct_meter_off'], 0, ' %')} with the meter hidden, "
-                       f"{fmt(s['display_direct_meter_on'], 0, ' %')} with it shown; renderer delay per frame p50 "
+                       f"without compositing: {direct}; renderer delay per frame p50 "
                        f"{fmt(percentile(s['display_delay'], 50), 2)} ms, p95 {fmt(percentile(s['display_delay'], 95), 2)}.")
         out.append(f"- iPad: thermal max {fmt(s['thermal_max'], 0)} (0 nominal … 3 critical), "
                    f"Low Power Mode {'on' if s['low_power'] else 'off'}; pointer p50 "
@@ -1003,7 +1007,8 @@ def simulate(args):
               "submit_ms": 0.12, "submit_max_ms": 0.4, "gap_max_ms": round(random.uniform(9, 14), 2),
               "refresh_hz": 120.0, "display_ms": 4.17,
               "latency_ms": round(host + rtt / 2 + 1.6 + queue + 0.12 + 4.17, 2),
-              "meter_visible": i % 20 < 5, "display_frames": 120 - dropped, "display_skipped": skipped,
+              "meter_visible": i % 20 < 5, "meter_style": ("compact" if i % 2 else "full") if i % 20 < 5 else "off",
+              "display_frames": 120 - dropped, "display_skipped": skipped,
               "display_corrupt": 0, "display_direct": 0 if i % 20 < 5 else 120 - dropped - skipped,
               "display_delay_ms": round(random.uniform(0.5, 3.0), 2),
               "input": {"mode": "Native Desktop Mode", "absolute": True, "pointer_hz": random.choice([0, 118, 120]),
