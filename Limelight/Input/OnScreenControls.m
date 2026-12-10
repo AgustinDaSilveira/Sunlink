@@ -8,6 +8,7 @@
 
 #import "OnScreenControls.h"
 #import "StreamView.h"
+#import "SunlinkTheme.h"
 #import "ControllerSupport.h"
 #import "Controller.h"
 #include "Limelight.h"
@@ -1334,10 +1335,10 @@ static float L3_Y;
 
 - (NSString*) nameOfElement:(NSInteger)element {
     switch (element) {
-        case OSCElementDpad: return @"D-pad";
+        case OSCElementDpad: return @"Cruceta";
         case OSCElementFaceButtons: return @"A B X Y";
-        case OSCElementLeftStick: return @"Left stick";
-        case OSCElementRightStick: return @"Right stick";
+        case OSCElementLeftStick: return @"Stick izquierdo";
+        case OSCElementRightStick: return @"Stick derecho";
         case OSCElementL1: return @"L1";
         case OSCElementR1: return @"R1";
         case OSCElementL2: return @"L2";
@@ -1454,14 +1455,14 @@ static float L3_Y;
     _hint.numberOfLines = 0;
 
     UILabel* sizeTitle = [[UILabel alloc] init];
-    sizeTitle.text = @"Size";
+    sizeTitle.text = @"Tamaño";
     sizeTitle.textColor = UIColor.whiteColor;
     sizeTitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
 
     _sizeSlider = [[UISlider alloc] init];
     _sizeSlider.minimumValue = OSC_MIN_SCALE;
     _sizeSlider.maximumValue = OSC_MAX_SCALE;
-    _sizeSlider.accessibilityLabel = @"Control Size";
+    _sizeSlider.accessibilityLabel = @"Tamaño del control";
     [_sizeSlider addTarget:self action:@selector(sizeChanged:) forControlEvents:UIControlEventValueChanged];
     [_sizeSlider.widthAnchor constraintEqualToConstant:180].active = YES;
 
@@ -1472,9 +1473,9 @@ static float L3_Y;
 
     UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[
         sizeTitle, _sizeSlider, _sizeLabel,
-        [self toolbarButton:@"Reset" action:@selector(resetTapped) bold:NO],
-        [self toolbarButton:@"Cancel" action:@selector(cancelTapped) bold:NO],
-        [self toolbarButton:@"Done" action:@selector(doneTapped) bold:YES]
+        [self toolbarButton:@"Restablecer" action:@selector(resetTapped) bold:NO],
+        [self toolbarButton:@"Cancelar" action:@selector(cancelTapped) bold:NO],
+        [self toolbarButton:@"Listo" action:@selector(doneTapped) bold:YES]
     ]];
     row.axis = UILayoutConstraintAxisHorizontal;
     row.alignment = UIStackViewAlignmentCenter;
@@ -1526,9 +1527,9 @@ static float L3_Y;
         BOOL selected = element == _selected;
         CAShapeLayer* outline = [CAShapeLayer layer];
         outline.path = [UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:10].CGPath;
-        outline.fillColor = (selected ? [UIColor.systemYellowColor colorWithAlphaComponent:0.18]
+        outline.fillColor = (selected ? [SunlinkAccentColor() colorWithAlphaComponent:0.18]
                                       : [UIColor colorWithWhite:1 alpha:0.08]).CGColor;
-        outline.strokeColor = (selected ? UIColor.systemYellowColor : [UIColor colorWithWhite:1 alpha:0.75]).CGColor;
+        outline.strokeColor = (selected ? SunlinkAccentColor() : [UIColor colorWithWhite:1 alpha:0.75]).CGColor;
         outline.lineWidth = selected ? 3 : 1.5;
         outline.lineDashPattern = selected ? nil : @[@6, @4];
         // Below the toolbar.
@@ -1542,8 +1543,8 @@ static float L3_Y;
     _sizeSlider.value = scale;
     _sizeLabel.text = [NSString stringWithFormat:@"%.0f%%", scale * 100];
     _hint.text = _selected >= 0
-        ? [NSString stringWithFormat:@"%@: drag to move it, pinch or use the slider to resize it.", [controls nameOfElement:_selected]]
-        : @"Drag a control to move it. Tap one, then pinch or use the slider to resize it.";
+        ? [NSString stringWithFormat:@"%@: arrastralo para moverlo; pellizcá o usá la barra para cambiar su tamaño.", [controls nameOfElement:_selected]]
+        : @"Arrastrá un control para moverlo. Tocá uno y pellizcá o usá la barra para cambiar su tamaño.";
 }
 
 - (void) selectElement:(NSInteger)element {

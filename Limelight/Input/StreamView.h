@@ -46,6 +46,9 @@
 - (void) updateMouseDiagnostics;
 - (void) updatePointerForVideoGeometry;
 @property(nonatomic, copy) NSString *remoteCursorStatus;
+// Receives Sunlink's own keyboard shortcuts, Command-Shift-M and Command-Shift-P, which are
+// not sent to the PC. The argument is the letter's UIKeyboardHIDUsage value.
+@property(nonatomic, copy) void (^localShortcutHandler)(NSInteger keyCode);
 // Counts pointer events for the performance meter even when Input Diagnostics is off.
 @property(nonatomic) BOOL performanceMeterActive;
 - (NSString*) performanceInputSummary;

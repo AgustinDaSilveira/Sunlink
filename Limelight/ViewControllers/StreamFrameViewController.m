@@ -113,7 +113,7 @@
     
     _stageLabel = [[UILabel alloc] init];
     [_stageLabel setUserInteractionEnabled:NO];
-    [_stageLabel setText:[NSString stringWithFormat:@"Starting %@...", self.streamConfig.appName]];
+    [_stageLabel setText:[NSString stringWithFormat:@"Abriendo %@…", self.streamConfig.appName]];
     [_stageLabel sizeToFit];
     _stageLabel.textAlignment = NSTextAlignmentCenter;
     _stageLabel.textColor = [UIColor whiteColor];
@@ -168,6 +168,16 @@
         _mouseSettingsSwipeRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
         _mouseSettingsSwipeRecognizer.delaysTouchesBegan = YES;
         [self.view addGestureRecognizer:_mouseSettingsSwipeRecognizer];
+        // The stream view sends every key to the PC, so it hands over Sunlink's shortcuts itself.
+        __weak StreamFrameViewController *weakSelf = self;
+        _streamView.localShortcutHandler = ^(NSInteger keyCode) {
+            if (keyCode == UIKeyboardHIDUsageKeyboardM) {
+                [weakSelf openMouseInputSettings];
+            }
+            else if (keyCode == UIKeyboardHIDUsageKeyboardP) {
+                [weakSelf togglePerformanceMeter];
+            }
+        };
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pointerLockChanged:)
                                                      name:UIPointerLockStateDidChangeNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mouseSceneFocusChanged:)
@@ -186,12 +196,12 @@
     [_tipLabel setUserInteractionEnabled:NO];
     
 #if TARGET_OS_TV
-    [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
+    [_tipLabel setText:@"Consejo: tocá Play/Pausa en el control del Apple TV para desconectarte de la PC"];
 #else
     if (@available(iOS 14.0, *)) {
-        _tipLabel.text = @"Swipe left edge to disconnect or right edge for mouse settings";
+        _tipLabel.text = @"Deslizá desde el borde izquierdo para salir o desde el derecho para los ajustes";
     } else {
-        _tipLabel.text = @"Tip: Swipe from the left edge to disconnect from your PC";
+        _tipLabel.text = @"Consejo: deslizá desde el borde izquierdo para desconectarte de la PC";
     }
 #endif
     
@@ -456,8 +466,8 @@
         [self.view addSubview:_wifiWarningView];
     }
     UILabel *label = (UILabel *)[_wifiWarningView viewWithTag:1];
-    label.text = [NSString stringWithFormat:@"⚠︎ Unstable Wi-Fi on this iPad: the network delayed %d frames in 10 s.\n"
-                                            @"Move closer to the router or use a USB-C Ethernet adapter.", late];
+    label.text = [NSString stringWithFormat:@"⚠︎ Wi-Fi inestable en este iPad: la red demoró %d cuadros en 10 s.\n"
+                                            @"Acercate al router o usá un adaptador Ethernet USB-C.", late];
 
     const CGFloat padding = 12, margin = 24;
     UIEdgeInsets safe = self.view.safeAreaInsets;
@@ -723,8 +733,8 @@
         NSString* message;
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            title = @"Connection Error";
-            message = @"Your device's network connection is blocking Moonlight. Streaming may not work while connected to this network.";
+            title = @"Error de conexión";
+            message = @"La red de este dispositivo bloquea Sunlink, así que la transmisión puede fallar mientras estés conectado a ella.";
         }
         else {
             switch (errorCode) {
@@ -733,29 +743,29 @@
                     return;
                     
                 case ML_ERROR_NO_VIDEO_TRAFFIC:
-                    title = @"Connection Error";
-                    message = @"No video received from host.";
+                    title = @"Error de conexión";
+                    message = @"No llegó video de la PC.";
                     if (portFlags != 0) {
                         char failingPorts[256];
                         LiStringifyPortFlags(portFlags, "\n", failingPorts, sizeof(failingPorts));
-                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nCheck your firewall and port forwarding rules for port(s):\n%s", failingPorts]];
+                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nRevisá el firewall y el reenvío de estos puertos:\n%s", failingPorts]];
                     }
                     break;
                     
                 case ML_ERROR_NO_VIDEO_FRAME:
-                    title = @"Connection Error";
-                    message = @"Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.";
+                    title = @"Error de conexión";
+                    message = @"La conexión de red no rinde lo suficiente. Bajá la tasa de bits del video o probá con una conexión más rápida.";
                     break;
                     
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
-                    title = @"Connection Error";
-                    message = @"Something went wrong on your host PC when starting the stream.\n\nMake sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.\n\nIf the issue persists, try reinstalling your GPU drivers and GeForce Experience.";
+                    title = @"Error de conexión";
+                    message = @"Algo falló en la PC al iniciar la transmisión.\n\nRevisá que no haya contenido protegido con DRM abierto en la PC. También podés reiniciarla.\n\nSi sigue pasando, reinstalá los controladores de la GPU.";
                     break;
                     
                 case ML_ERROR_FRAME_CONVERSION:
-                    title = @"Connection Error";
-                    message = @"The host PC reported a fatal video encoding error.\n\nTry disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution.";
+                    title = @"Error de conexión";
+                    message = @"La PC informó un error grave al codificar el video.\n\nProbá desactivar HDR o cambiar la resolución de la transmisión o la de la pantalla de la PC.";
                     break;
                     
                 default:
@@ -770,8 +780,8 @@
                         errorString = [NSString stringWithFormat:@"%d", errorCode];
                     }
                     
-                    title = @"Connection Terminated";
-                    message = [NSString stringWithFormat: @"The connection was terminated\n\nError code: %@", errorString];
+                    title = @"Conexión terminada";
+                    message = [NSString stringWithFormat: @"Se cortó la conexión.\n\nCódigo de error: %@", errorString];
                     break;
                 }
             }
@@ -819,17 +829,17 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
+        NSString* message = [NSString stringWithFormat:@"%s falló con el error %d", stageName, errorCode];
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
-            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nCheck your firewall and port forwarding rules for port(s):\n%s", failingPorts]];
+            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nRevisá el firewall y el reenvío de estos puertos:\n%s", failingPorts]];
         }
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            message = [message stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
+            message = [message stringByAppendingString:@"\n\nLa red de este dispositivo bloquea Sunlink, así que la transmisión puede fallar mientras estés conectado a ella."];
         }
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"No se pudo conectar"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
@@ -849,7 +859,7 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Error"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Error de conexión"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
@@ -900,10 +910,10 @@
                 
             case CONN_STATUS_POOR:
                 if (self->_streamConfig.bitRate > 5000) {
-                    [self updateOverlayText:@"Slow connection to PC\nReduce your bitrate"];
+                    [self updateOverlayText:@"Conexión lenta con la PC\nBajá la tasa de bits"];
                 }
                 else {
-                    [self updateOverlayText:@"Poor connection to PC"];
+                    [self updateOverlayText:@"Conexión débil con la PC"];
                 }
                 break;
         }
@@ -1206,14 +1216,14 @@
         };
     }
     else if (_settings.absoluteTouchMode) {
-        settings.onScreenControlsNote = @"On-screen controls are off while Touch Mode is Touchscreen. Choose Touchpad in Settings to use and arrange them.";
+        settings.onScreenControlsNote = @"Los controles en pantalla están apagados porque Modo táctil está en Pantalla táctil. Elegí Panel táctil en Ajustes para usarlos y acomodarlos.";
     }
     else if ([_settings.onscreenControls integerValue] == OnScreenControlsLevelOff) {
-        settings.onScreenControlsNote = @"On-screen controls are off. Turn them on in Settings to arrange them.";
+        settings.onScreenControlsNote = @"Los controles en pantalla están apagados. Activalos en Ajustes para acomodarlos.";
     }
     else {
         // Auto hides them while a keyboard, a mouse or a complete controller is connected.
-        settings.onScreenControlsNote = @"On-screen controls are hidden because a keyboard, mouse or game controller is connected. Choose Simple or Full in Settings to keep them on screen.";
+        settings.onScreenControlsNote = @"Los controles en pantalla están ocultos porque hay un teclado, un mouse o un mando conectado. Elegí Simple o Completo en Ajustes para que sigan en pantalla.";
     }
     [self presentViewController:navigation animated:YES completion:nil];
 }
@@ -1248,10 +1258,10 @@
     if (@available(iOS 14.0, *)) {
         UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"m" modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
                                                           action:@selector(openMouseInputSettings)];
-        command.discoverabilityTitle = @"Mouse Input Mode";
+        command.discoverabilityTitle = @"Modo de entrada del mouse";
         UIKeyCommand *meter = [UIKeyCommand keyCommandWithInput:@"p" modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
                                                          action:@selector(togglePerformanceMeter)];
-        meter.discoverabilityTitle = @"Performance Meter (Off, Compact, Full)";
+        meter.discoverabilityTitle = @"Medidor de rendimiento (apagado, compacto, completo)";
         if (@available(iOS 15.0, *)) {
             command.wantsPriorityOverSystemBehavior = YES;
             meter.wantsPriorityOverSystemBehavior = YES;

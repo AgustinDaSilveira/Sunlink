@@ -27,6 +27,7 @@
 #import "TemporaryApp.h"
 #import "IdManager.h"
 #import "ConnectionHelper.h"
+#import "SunlinkTheme.h"
 #if !TARGET_OS_TV
 #import "MouseInputSettings.h"
 #endif
@@ -40,6 +41,28 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #include <Limelight.h>
+
+#if !TARGET_OS_TV
+// The night sky of the icon, top to bottom, behind the PC list and the apps.
+@interface SunlinkSkyView : UIView
+@end
+
+@implementation SunlinkSkyView
+
++ (Class)layerClass {
+    return [CAGradientLayer class];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    CAGradientLayer* gradient = (CAGradientLayer*)self.layer;
+    gradient.colors = @[(id)SunlinkNightColor().CGColor, (id)SunlinkDuskColor().CGColor];
+    self.userInteractionEnabled = NO;
+    return self;
+}
+
+@end
+#endif
 
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
@@ -59,6 +82,9 @@
     bool _background;
 #if TARGET_OS_TV
     UITapGestureRecognizer* _menuRecognizer;
+#else
+    UIView* _hostHeader;
+    UILabel* _hostHeaderStatus;
 #endif
 }
 static NSMutableSet* hostList;
@@ -67,10 +93,10 @@ static NSMutableSet* hostList;
     // Needs to be synchronous to ensure the alert is shown before any potential
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
-        self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
-                                                               message:[NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN]
+        self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Vincular PC"
+                                                               message:[NSString stringWithFormat:@"Escribí este PIN en la PC: %@\n\nSi la PC usa Sunshine, ingresalo en la página web de Sunshine.", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
-        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
             [self->_discMan startDiscovery];
             [self hideLoadingFrame: ^{
@@ -82,7 +108,7 @@ static NSMutableSet* hostList;
 }
 
 - (void)displayPairingFailureDialog:(NSString *)message {
-    UIAlertController* failedDialog = [UIAlertController alertControllerWithTitle:@"Pairing Failed"
+    UIAlertController* failedDialog = [UIAlertController alertControllerWithTitle:@"No se pudo vincular"
                                                                           message:message
                                                                    preferredStyle:UIAlertControllerStyleAlert];
     [Utils addHelpOptionToDialog:failedDialog];
@@ -128,20 +154,25 @@ static NSMutableSet* hostList;
 
 - (void)enableUpButton {
 #if !TARGET_OS_TV
-    [self->_upButton setTitle:@"Select New Host"];
+    [self->_upButton setTitle:@"Cambiar de PC"];
 #endif
 }
 
 - (void)updateTitle {
     if (_selectedHost != nil) {
         self.title = _selectedHost.name;
+        return;
     }
-    else if ([hostList count] == 0) {
-        self.title = @"Searching for PCs on your network...";
+    NSString* status = [hostList count] == 0 ? @"Buscando PCs en tu red…" : @"Elegí una PC";
+#if !TARGET_OS_TV
+    if (_hostHeader != nil) {
+        // The header under the bar already says it, so the bar stays empty.
+        _hostHeaderStatus.text = status;
+        self.title = nil;
+        return;
     }
-    else {
-        self.title = @"Select Host";
-    }
+#endif
+    self.title = status;
 }
 
 - (void)alreadyPaired {
@@ -184,7 +215,7 @@ static NSMutableSet* hostList;
                     return;
                 }
                 
-                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connection Interrupted"
+                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Conexión interrumpida"
                                                                                       message:appListResp.statusMessage
                                                                                preferredStyle:UIAlertControllerStyleAlert];
                 [Utils addHelpOptionToDialog:applistAlert];
@@ -307,7 +338,23 @@ static NSMutableSet* hostList;
     [self disableUpButton];
     
     [self.collectionView reloadData];
+    [self showHostList];
+}
+
+- (void)showHostList {
     [self.view addSubview:hostScrollView];
+#if !TARGET_OS_TV
+    if (_hostHeader != nil) {
+        [self.view addSubview:_hostHeader];
+    }
+#endif
+}
+
+- (void)hideHostList {
+    [hostScrollView removeFromSuperview];
+#if !TARGET_OS_TV
+    [_hostHeader removeFromSuperview];
+#endif
 }
 
 - (void) receivedAssetForApp:(TemporaryApp*)app {
@@ -321,8 +368,8 @@ static NSMutableSet* hostList;
 }
 
 - (void)displayDnsFailedDialog {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Network Error"
-                                                                   message:@"Failed to resolve host."
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Error de red"
+                                                                   message:@"No se encontró la dirección de la PC."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [Utils addHelpOptionToDialog:alert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
@@ -394,7 +441,7 @@ static NSMutableSet* hostList;
                         return;
                     }
                     
-                    UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
+                    UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"No se pudo conectar"
                                                                             message:serverInfoResp.statusMessage
                                                                                    preferredStyle:UIAlertControllerStyleAlert];
                     [Utils addHelpOptionToDialog:applistAlert];
@@ -455,20 +502,20 @@ static NSMutableSet* hostList;
     
     switch (host.state) {
         case StateOffline:
-            message = @"Offline";
+            message = @"Apagada o sin conexión";
             break;
             
         case StateOnline:
             if (host.pairState == PairStatePaired) {
-                message = @"Online - Paired";
+                message = @"En línea, vinculada";
             }
             else {
-                message = @"Online - Not Paired";
+                message = @"En línea, sin vincular";
             }
             break;
         
         case StateUnknown:
-            message = @"Connecting";
+            message = @"Conectando";
             break;
             
         default:
@@ -477,35 +524,35 @@ static NSMutableSet* hostList;
     
     UIAlertController* longClickAlert = [UIAlertController alertControllerWithTitle:host.name message:message preferredStyle:UIAlertControllerStyleActionSheet];
     if (host.state != StateOnline) {
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Wake PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Encender la PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             UIAlertController* wolAlert = [UIAlertController alertControllerWithTitle:@"Wake-On-LAN" message:@"" preferredStyle:UIAlertControllerStyleAlert];
             [wolAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
             if (host.mac == nil || [host.mac isEqualToString:@"00:00:00:00:00:00"]) {
-                wolAlert.message = @"Host MAC unknown, unable to send WOL Packet";
+                wolAlert.message = @"No se conoce la dirección MAC de la PC, así que no se puede encender desde acá.";
             } else {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                     [WakeOnLanManager wakeHost:host];
                 });
-                wolAlert.message = @"Successfully sent wake-up request. It may take a few moments for the PC to wake. If it never wakes up, ensure it's properly configured for Wake-on-LAN.";
+                wolAlert.message = @"Se envió la orden de encendido. La PC puede tardar unos momentos en despertar. Si no enciende, revisá que tenga Wake-on-LAN configurado.";
             }
             [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
         }]];
     }
     else if (host.pairState == PairStatePaired) {
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"View All Apps" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Ver todas las apps" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             self->_showHiddenApps = YES;
             [self hostClicked:host view:view];
         }]];
         
 #if !TARGET_OS_TV
         if (host.isNvidiaServerSoftware) {
-            [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream End-of-Service" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+            [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Fin de NVIDIA GameStream" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
                 [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
             }]];
         }
 #endif
     }
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Test Network" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Probar la red" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [self showLoadingFrame:^{
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                 // Perform the network test on a GCD worker thread. It may take a while.
@@ -515,18 +562,18 @@ static NSMutableSet* hostList;
                         NSString* message;
                         
                         if (portTestResult == 0) {
-                            message = @"This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC's firewall settings.\n\nVisit the Moonlight Setup Guide on GitHub for additional setup help and troubleshooting steps.";
+                            message = @"Esta red no parece bloquear Sunlink. Si igual no podés conectarte, revisá el firewall de la PC.\n\nLa guía de configuración de Moonlight en GitHub tiene más ayuda para resolver problemas.";
                         }
                         else if (portTestResult == ML_TEST_RESULT_INCONCLUSIVE) {
-                            message = @"The network test could not be performed because none of Moonlight's connection testing servers were reachable. Check your Internet connection or try again later.";
+                            message = @"No se pudo hacer la prueba porque ningún servidor de prueba respondió. Revisá la conexión a Internet o probá más tarde.";
                         }
                         else {
                             char blockedPorts[512];
                             LiStringifyPortFlags(portTestResult, "\n", blockedPorts, sizeof(blockedPorts));
-                            message = [NSString stringWithFormat:@"Your current network connection seems to be blocking Moonlight. Streaming may not work while connected to this network.\n\nThe following network ports were blocked:\n%s", blockedPorts];
+                            message = [NSString stringWithFormat:@"Esta red parece bloquear Sunlink, así que la transmisión puede fallar mientras estés conectado a ella.\n\nPuertos bloqueados:\n%s", blockedPorts];
                         }
                         
-                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:@"Network Test Complete" message:message preferredStyle:UIAlertControllerStyleAlert];
+                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:@"Prueba de red terminada" message:message preferredStyle:UIAlertControllerStyleAlert];
                         [netTestAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                         [[self activeViewController] presentViewController:netTestAlert animated:YES completion:nil];
                     }];
@@ -536,15 +583,15 @@ static NSMutableSet* hostList;
     }]];
 #if !TARGET_OS_TV
     if (host.state != StateOnline) {
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream End-of-Service" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Fin de NVIDIA GameStream" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
         }]];
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Connection Help" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Ayuda para conectar" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"];
         }]];
     }
 #endif
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Remove Host" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Quitar la PC" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         [self->_discMan removeHostFromDiscovery:host];
         DataManager* dataMan = [[DataManager alloc] init];
         [dataMan removeHost:host];
@@ -554,7 +601,7 @@ static NSMutableSet* hostList;
         }
         
     }]];
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
     
     // these two lines are required for iPad support of UIAlertSheet
     longClickAlert.popoverPresentationController.sourceView = view;
@@ -565,8 +612,8 @@ static NSMutableSet* hostList;
 
 - (void) addHostClicked {
     Log(LOG_D, @"Clicked add host");
-    UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"Add Host Manually" message:@"If Moonlight doesn't find your local gaming PC automatically,\nenter the IP address of your PC" preferredStyle:UIAlertControllerStyleAlert];
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"Agregar PC manualmente" message:@"Si Sunlink no encuentra tu PC por sí solo,\nescribí su dirección IP" preferredStyle:UIAlertControllerStyleAlert];
+    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
     [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         NSString* hostAddress = [((UITextField*)[[alertController textFields] objectAtIndex:0]).text trim];
         [self showLoadingFrame:^{
@@ -585,10 +632,10 @@ static NSMutableSet* hostList;
                         unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443,
                                                                                 ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
                         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-                            error = [error stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
+                            error = [error stringByAppendingString:@"\n\nLa red de este dispositivo bloquea Sunlink, así que la transmisión puede fallar mientras estés conectado a ella."];
                         }
                         
-                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:@"Add Host Manually" message:error preferredStyle:UIAlertControllerStyleAlert];
+                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:@"Agregar PC manualmente" message:error preferredStyle:UIAlertControllerStyleAlert];
                         [Utils addHelpOptionToDialog:hostNotFoundAlert];
                         [hostNotFoundAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                         dispatch_async(dispatch_get_main_queue(), ^{
@@ -761,14 +808,14 @@ static NSMutableSet* hostList;
     
     if (currentApp == nil || [app.id isEqualToString:currentApp.id]) {
         if (app.hidden) {
-            message = @"Hidden";
+            message = @"Oculta";
         }
         else {
             message = @"";
         }
     }
     else {
-        message = [NSString stringWithFormat:@"%@ is currently running", currentApp.name];
+        message = [NSString stringWithFormat:@"%@ está abierta", currentApp.name];
     }
     
     UIAlertController* alertController = [UIAlertController
@@ -777,7 +824,7 @@ static NSMutableSet* hostList;
                                           preferredStyle:UIAlertControllerStyleActionSheet];
     
     [alertController addAction:[UIAlertAction
-                                actionWithTitle:currentApp == nil ? @"Launch App" : ([app.id isEqualToString:currentApp.id] ? @"Resume App" : @"Resume Running App") style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+                                actionWithTitle:currentApp == nil ? @"Abrir" : ([app.id isEqualToString:currentApp.id] ? @"Volver a la app" : @"Volver a la app abierta") style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         if (currentApp != nil) {
             Log(LOG_I, @"Resuming application: %@", currentApp.name);
             [self prepareToStreamApp:currentApp];
@@ -792,7 +839,7 @@ static NSMutableSet* hostList;
     
     if (currentApp != nil) {
         [alertController addAction:[UIAlertAction actionWithTitle:
-                                    [app.id isEqualToString:currentApp.id] ? @"Quit App" : @"Quit Running App and Start" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action){
+                                    [app.id isEqualToString:currentApp.id] ? @"Cerrar la app" : @"Cerrar la app abierta y abrir esta" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action){
                                         Log(LOG_I, @"Quitting application: %@", currentApp.name);
                                         [self showLoadingFrame: ^{
                                             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -822,9 +869,9 @@ static NSMutableSet* hostList;
 
                                                 // If it fails, display an error and stop the current operation
                                                 if (quitResponse.statusCode != 200) {
-                                                    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Quitting App Failed"
-                                                                                                message:@"Failed to quit app. If this app was started by "
-                                                             "another device, you'll need to quit from that device."
+                                                    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"No se pudo cerrar la app"
+                                                                                                message:@"No se pudo cerrar la app. Si la abrió otro dispositivo, "
+                                                             "cerrala desde ese dispositivo."
                                                                                          preferredStyle:UIAlertControllerStyleAlert];
                                                     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                                                     dispatch_async(dispatch_get_main_queue(), ^{
@@ -857,7 +904,7 @@ static NSMutableSet* hostList;
     }
 
     if (currentApp == nil || ![app.id isEqualToString:currentApp.id] || app.hidden) {
-        [alertController addAction:[UIAlertAction actionWithTitle:app.hidden ? @"Show App" : @"Hide App"
+        [alertController addAction:[UIAlertAction actionWithTitle:app.hidden ? @"Mostrar la app" : @"Ocultar la app"
                                                             style:app.hidden ? UIAlertActionStyleDefault : UIAlertActionStyleDestructive
                                                           handler:^(UIAlertAction* action) {
             app.hidden = !app.hidden;
@@ -868,7 +915,7 @@ static NSMutableSet* hostList;
         }]];
     }
     
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
 
     // these two lines are required for iPad support of UIAlertSheet
     alertController.popoverPresentationController.sourceView = view;
@@ -1021,6 +1068,9 @@ static NSMutableSet* hostList;
     hostScrollView.frame = CGRectMake(0, self.navigationController.navigationBar.frame.origin.y + self.navigationController.navigationBar.frame.size.height, self.view.frame.size.width, self.view.frame.size.height / 2);
     [hostScrollView setShowsHorizontalScrollIndicator:NO];
     hostScrollView.delaysContentTouches = NO;
+#if !TARGET_OS_TV
+    [self applySunlinkStyle];
+#endif
     
     self.collectionView.delaysContentTouches = NO;
     self.collectionView.allowsMultipleSelection = NO;
@@ -1041,9 +1091,60 @@ static NSMutableSet* hostList;
     }
     else {
         [self updateTitle];
-        [self.view addSubview:hostScrollView];
+        [self showHostList];
     }
 }
+
+#if !TARGET_OS_TV
+// Night sky behind the PCs and the apps, and on the iPad the Sunlink sun and name above the
+// PC list. The list moves down by the header's height; the header goes with the list.
+- (void)applySunlinkStyle {
+    self.collectionView.backgroundColor = SunlinkNightColor();
+    self.collectionView.backgroundView = [[SunlinkSkyView alloc] init];
+    
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
+        return;
+    }
+
+    const CGFloat headerHeight = 170;
+    CGRect listFrame = hostScrollView.frame;
+    _hostHeader = [[UIView alloc] initWithFrame:CGRectMake(0, listFrame.origin.y, self.view.frame.size.width, headerHeight)];
+    _hostHeader.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _hostHeader.userInteractionEnabled = NO;
+    
+    UIImage* sun = [UIImage imageNamed:@"SunlinkLogo"];
+    UIImageView* logo = [[UIImageView alloc] initWithImage:sun];
+    logo.contentMode = UIViewContentModeScaleAspectFit;
+    UILabel* name = [[UILabel alloc] init];
+    name.text = @"Sunlink";
+    name.font = [UIFont systemFontOfSize:38 weight:UIFontWeightBold];
+    name.textColor = [UIColor whiteColor];
+    _hostHeaderStatus = [[UILabel alloc] init];
+    _hostHeaderStatus.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+    _hostHeaderStatus.textColor = [UIColor colorWithWhite:1 alpha:0.7];
+    
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[logo, name, _hostHeaderStatus]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 2;
+    [stack setCustomSpacing:8 afterView:logo];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [_hostHeader addSubview:stack];
+    CGFloat aspect = sun.size.height > 0 ? sun.size.width / sun.size.height : 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [logo.heightAnchor constraintEqualToConstant:64],
+        [logo.widthAnchor constraintEqualToAnchor:logo.heightAnchor multiplier:aspect],
+        [stack.centerXAnchor constraintEqualToAnchor:_hostHeader.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:_hostHeader.centerYAnchor],
+    ]];
+    
+    // The list keeps its bottom edge, so the row of PCs stays clear of the home indicator
+    // on smaller iPads in landscape.
+    listFrame.origin.y += headerHeight;
+    listFrame.size.height = MAX(listFrame.size.height - headerHeight, 300);
+    hostScrollView.frame = listFrame;
+}
+#endif
 
 #if TARGET_OS_TV
 -(void)handleCollectionViewLongPress:(UILongPressGestureRecognizer *)gestureRecognizer
@@ -1147,13 +1248,14 @@ static NSMutableSet* hostList;
     [self.navigationController.navigationBar setShadowImage:fakeImage];
     [self.navigationController.navigationBar setBackgroundImage:fakeImage forBarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
 #else
-    // Opaque bar in the storyboard grey without the 1px border line. An empty background
-    // image used to hide the line, but it also left the area above the bar uncovered, which
-    // showed as a black strip at the top of the screen on iPadOS 27. The appearance's
-    // background extends into that area, and the navigation controller's own background
-    // matches it in case the system keeps the bar below it.
+    // Opaque bar in the night colour of the screen, without the 1px border line, so the bar
+    // and the sky read as one surface. An empty background image used to hide the line, but
+    // it also left the area above the bar uncovered, which showed as a black strip at the top
+    // of the screen on iPadOS 27. The appearance's background extends into that area, and the
+    // navigation controller's own background matches it in case the system keeps the bar below it.
     UINavigationBar* bar = self.navigationController.navigationBar;
-    UIColor* barColor = bar.backgroundColor ?: bar.barTintColor ?: [UIColor colorWithWhite:2.0 / 3.0 alpha:1];
+    UIColor* barColor = SunlinkNightColor();
+    bar.tintColor = SunlinkAccentColor();
     UINavigationBarAppearance* appearance = [[UINavigationBarAppearance alloc] init];
     [appearance configureWithOpaqueBackground];
     appearance.backgroundColor = barColor;
@@ -1397,7 +1499,7 @@ static NSMutableSet* hostList;
         _sortedAppList = visibleAppList;
     }
     
-    [hostScrollView removeFromSuperview];
+    [self hideHostList];
     [self.collectionView reloadData];
 }
 

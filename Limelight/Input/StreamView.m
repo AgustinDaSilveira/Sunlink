@@ -57,6 +57,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     CGSize remoteCursorSize;
     UILabel *mouseDiagnosticsLabel;
     NSMutableDictionary<NSNumber*, UIKey*> *hardwareKeysDown;
+    // Letters of Sunlink shortcuts whose key-up must not reach the PC either.
+    NSMutableSet<NSNumber*> *localShortcutKeys;
     CFTimeInterval diagnosticsStart;
     NSUInteger diagnosticsSamples;
     double diagnosticsHz;
@@ -98,6 +100,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     self->touchHandler = [[RelativeTouchHandler alloc] initWithView:self];
 #else
     hardwareKeysDown = [NSMutableDictionary dictionary];
+    localShortcutKeys = [NSMutableSet set];
     // iOS uses RelativeTouchHandler or AbsoluteTouchHandler depending on user preference
     if (settings.absoluteTouchMode) {
         self->touchHandler = [[AbsoluteTouchHandler alloc] initWithView:self];
@@ -425,6 +428,7 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
                 [KeyboardSupport sendKeyEvent:key down:NO];
             }
             [hardwareKeysDown removeAllObjects];
+            [localShortcutKeys removeAllObjects];
         }
     }
     mouseInputActive = active;
@@ -1019,11 +1023,58 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
     }
 }
 
+#if !TARGET_OS_TV
+// Key commands only run for presses this view leaves unhandled, and every key goes to the PC,
+// so Sunlink's shortcuts are picked out here. Command-Shift-M would otherwise reach Windows as
+// Windows-Shift-M.
+- (BOOL)handleLocalShortcut:(NSSet<UIPress *> *)presses API_AVAILABLE(ios(13.4)) {
+    if (!self.localShortcutHandler) {
+        return NO;
+    }
+    UIKeyModifierFlags relevant = UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierControl | UIKeyModifierAlternate;
+    for (UIPress *press in presses) {
+        UIKey *key = press.key;
+        if (!key || (key.modifierFlags & relevant) != (UIKeyModifierCommand | UIKeyModifierShift) ||
+            (key.keyCode != UIKeyboardHIDUsageKeyboardM && key.keyCode != UIKeyboardHIDUsageKeyboardP)) {
+            continue;
+        }
+        // Command and Shift already reached the PC as the Windows and Shift keys. Tap Control
+        // so that releasing the Windows key later does not open the Start menu.
+        for (UIKey *held in hardwareKeysDown.allValues) {
+            if (held.keyCode == UIKeyboardHIDUsageKeyboardLeftGUI || held.keyCode == UIKeyboardHIDUsageKeyboardRightGUI) {
+                LiSendKeyboardEvent((short)0x80A2, KEY_ACTION_DOWN, 0);
+                LiSendKeyboardEvent((short)0x80A2, KEY_ACTION_UP, 0);
+                break;
+            }
+        }
+        [localShortcutKeys addObject:@(key.keyCode)];
+        self.localShortcutHandler(key.keyCode);
+        return YES;
+    }
+    return NO;
+}
+#endif
+
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
     BOOL handled = NO;
     
+#if !TARGET_OS_TV
+    if (@available(iOS 13.4, *)) {
+        if ([self handleLocalShortcut:presses]) {
+            return;
+        }
+    }
+#endif
+    
     if (@available(iOS 13.4, tvOS 13.4, *)) {
         for (UIPress* press in presses) {
+#if !TARGET_OS_TV
+            // A new press of a shortcut letter goes to the PC, so its release must too, even
+            // if the release of the shortcut itself went to the settings sheet instead.
+            if (press.key) {
+                [localShortcutKeys removeObject:@(press.key.keyCode)];
+            }
+#endif
             // For now, we'll treated it as handled if we handle at least one of the
             // UIPress events inside the set.
             if ([KeyboardSupport sendKeyEventForPress:press down:YES]) {
@@ -1048,6 +1099,14 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
     
     if (@available(iOS 13.4, tvOS 13.4, *)) {
         for (UIPress* press in presses) {
+#if !TARGET_OS_TV
+            // The letter of a Sunlink shortcut never went down on the PC.
+            if (press.key && [localShortcutKeys containsObject:@(press.key.keyCode)]) {
+                [localShortcutKeys removeObject:@(press.key.keyCode)];
+                handled = YES;
+                continue;
+            }
+#endif
             // For now, we'll treated it as handled if we handle at least one of the
             // UIPress events inside the set.
             if ([KeyboardSupport sendKeyEventForPress:press down:NO]) {
@@ -1071,6 +1130,9 @@ static NSUInteger MouseFlagForButton(int button) API_AVAILABLE(ios(13.4)) {
 #if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         for (UIPress *press in presses) {
+            if (press.key) {
+                [localShortcutKeys removeObject:@(press.key.keyCode)];
+            }
             if (press.key && hardwareKeysDown[@(press.key.keyCode)]) {
                 [KeyboardSupport sendKeyEvent:press.key down:NO];
                 [hardwareKeysDown removeObjectForKey:@(press.key.keyCode)];

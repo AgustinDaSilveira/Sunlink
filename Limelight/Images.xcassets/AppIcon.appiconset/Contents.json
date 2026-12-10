@@ -3,12 +3,14 @@
     {
       "idiom" : "iphone",
       "size" : "20x20",
-      "scale" : "2x"
+      "scale" : "2x",
+      "filename" : "Icon-App-20x20@2x.png"
     },
     {
       "idiom" : "iphone",
       "size" : "20x20",
-      "scale" : "3x"
+      "scale" : "3x",
+      "filename" : "Icon-App-20x20@3x.png"
     },
     {
       "size" : "29x29",
@@ -49,12 +51,14 @@
     {
       "idiom" : "ipad",
       "size" : "20x20",
-      "scale" : "1x"
+      "scale" : "1x",
+      "filename" : "Icon-App-20x20@1x.png"
     },
     {
       "idiom" : "ipad",
       "size" : "20x20",
-      "scale" : "2x"
+      "scale" : "2x",
+      "filename" : "Icon-App-20x20@2x.png"
     },
     {
       "size" : "29x29",

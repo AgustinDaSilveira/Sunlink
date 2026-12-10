@@ -7,9 +7,13 @@
 //
 
 #import "UIComputerView.h"
+#import "SunlinkTheme.h"
 
 @implementation UIComputerView {
     TemporaryHost* _host;
+#if !TARGET_OS_TV
+    UIView* _card;
+#endif
     UIImageView* _hostIcon;
     UILabel* _hostLabel;
     UIImageView* _hostOverlay;
@@ -32,33 +36,52 @@ static const int LABEL_DY = 20;
         
 #if TARGET_OS_TV
     self.frame = CGRectMake(0, 0, 400, 400);
-#else
-    if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) {
-        self.frame = CGRectMake(0, 0, 200, 200);
-    } else {
-        self.frame = CGRectMake(0, 0, 100, 100);
-    }
-#endif
-    
     _hostIcon = [[UIImageView alloc] initWithFrame:self.frame];
-    [_hostIcon setImage:[UIImage imageNamed:@"Computer"]];
     
     self.layer.shadowColor = [[UIColor blackColor] CGColor];
     self.layer.shadowOffset = CGSizeMake(5,8);
     self.layer.shadowOpacity = 0.3;
+#else
+    // Each PC sits on a rounded tile of the night sky, with the monitor inset on it.
+    BOOL pad = UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad;
+    CGFloat side = pad ? 240 : 120;
+    self.frame = CGRectMake(0, 0, side, side);
+    
+    _card = [[UIView alloc] initWithFrame:self.frame];
+    _card.userInteractionEnabled = NO;
+    _card.backgroundColor = SunlinkCardColor();
+    _card.layer.cornerRadius = side * 0.16;
+    _card.layer.borderWidth = 1;
+    _card.layer.borderColor = [[UIColor colorWithWhite:1 alpha:0.12] CGColor];
+    _card.layer.shadowColor = [[UIColor blackColor] CGColor];
+    _card.layer.shadowOffset = CGSizeMake(0, side * 0.03);
+    _card.layer.shadowRadius = side * 0.06;
+    _card.layer.shadowOpacity = 0.35;
+    
+    _hostIcon = [[UIImageView alloc] initWithFrame:CGRectInset(self.frame, side * 0.18, side * 0.18)];
+#endif
+    [_hostIcon setImage:[UIImage imageNamed:@"Computer"]];
 
     [self addTarget:self action:@selector(hostButtonSelected:) forControlEvents:UIControlEventTouchDown];
     [self addTarget:self action:@selector(hostButtonDeselected:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     
     _hostLabel = [[UILabel alloc] init];
     _hostLabel.textColor = [UIColor whiteColor];
-    
-    _hostOverlay = [[UIImageView alloc] initWithFrame:CGRectMake(self.frame.size.width / 3, _hostIcon.frame.size.height / 4, _hostIcon.frame.size.width / 3, self.frame.size.height / 3)];
+#if !TARGET_OS_TV
+    _hostLabel.font = [UIFont systemFontOfSize:pad ? 19 : 14 weight:UIFontWeightSemibold];
+#endif
+
+    // The lock, warning and plus marks go in the middle of the monitor's screen.
+    CGRect icon = _hostIcon.frame;
+    _hostOverlay = [[UIImageView alloc] initWithFrame:CGRectMake(icon.origin.x + icon.size.width / 3, icon.origin.y + icon.size.height / 4, icon.size.width / 3, icon.size.height / 3)];
     _hostSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
     [_hostSpinner setFrame:_hostOverlay.frame];
     _hostSpinner.userInteractionEnabled = NO;
     _hostSpinner.hidesWhenStopped = YES;
 
+#if !TARGET_OS_TV
+    [self addSubview:_card];
+#endif
     [self addSubview:_hostLabel];
     [self addSubview:_hostIcon];
     
@@ -91,11 +114,17 @@ static const int LABEL_DY = 20;
     _hostIcon.layer.opacity = 0.5f;
     _hostSpinner.layer.opacity = 0.5f;
     _hostOverlay.layer.opacity = 0.5f;
+#if !TARGET_OS_TV
+    _card.layer.borderColor = [SunlinkAccentColor() CGColor];
+#endif
 }
 - (void) hostButtonDeselected:(id)sender {
     _hostIcon.layer.opacity = 1.0f;
     _hostSpinner.layer.opacity = 1.0f;
     _hostOverlay.layer.opacity = 1.0f;
+#if !TARGET_OS_TV
+    _card.layer.borderColor = [[UIColor colorWithWhite:1 alpha:0.12] CGColor];
+#endif
 }
 
 - (id) initForAddWithCallback:(id<HostCallback>)callback {
@@ -104,7 +133,7 @@ static const int LABEL_DY = 20;
     
     [self addTarget:self action:@selector(addClicked) forControlEvents:UIControlEventPrimaryActionTriggered];
     
-    [_hostLabel setText:@"Add Host Manually"];
+    [_hostLabel setText:@"Agregar PC manualmente"];
     [_hostLabel sizeToFit];
     
     [_hostOverlay setImage:[UIImage imageNamed:@"AddOverlayIcon"]];
@@ -153,19 +182,24 @@ static const int LABEL_DY = 20;
     float width = 0;
     float height;
     
-    float iconX = _hostIcon.frame.origin.x + _hostIcon.frame.size.width / 2;
-    _hostLabel.center = CGPointMake(iconX, _hostIcon.frame.origin.y + _hostIcon.frame.size.height + LABEL_DY);
+#if TARGET_OS_TV
+    CGRect art = _hostIcon.frame;
+#else
+    CGRect art = _card.frame;
+#endif
+    float iconX = art.origin.x + art.size.width / 2;
+    _hostLabel.center = CGPointMake(iconX, art.origin.y + art.size.height + LABEL_DY);
     
-    x = MIN(x, _hostIcon.frame.origin.x);
+    x = MIN(x, art.origin.x);
     x = MIN(x, _hostLabel.frame.origin.x);
     
-    y = MIN(y, _hostIcon.frame.origin.y);
+    y = MIN(y, art.origin.y);
     y = MIN(y, _hostLabel.frame.origin.y);
 
-    width = MAX(width, _hostIcon.frame.size.width);
+    width = MAX(width, art.size.width);
     width = MAX(width, _hostLabel.frame.size.width);
     
-    height = _hostIcon.frame.size.height +
+    height = art.size.height +
         _hostLabel.frame.size.height +
         LABEL_DY / 2;
     

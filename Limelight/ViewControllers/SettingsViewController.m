@@ -10,6 +10,7 @@
 #import "TemporarySettings.h"
 #import "DataManager.h"
 #import "MouseSettingsViewController.h"
+#import "SunlinkTheme.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 #import <AVFoundation/AVFoundation.h>
@@ -22,7 +23,7 @@
 
 @dynamic overrideUserInterfaceStyle;
 
-static NSString* bitrateFormat = @"Bitrate: %.1f Mbps";
+static NSString* bitrateFormat = @"Tasa de bits: %.1f Mbps";
 static const int bitrateTable[] = {
     500,
     1000,
@@ -242,7 +243,7 @@ BOOL isCustomResolution(CGSize res) {
     
     if (!VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) || !(AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10)) {
         [self.hdrSelector removeAllSegments];
-        [self.hdrSelector insertSegmentWithTitle:@"Unsupported on this device" atIndex:0 animated:NO];
+        [self.hdrSelector insertSegmentWithTitle:@"No disponible en este dispositivo" atIndex:0 animated:NO];
         [self.hdrSelector setEnabled:NO];
     }
     else {
@@ -274,18 +275,90 @@ BOOL isCustomResolution(CGSize res) {
     [self updateResolutionDisplayViewText];
     if (@available(iOS 14.0, *)) {
         _mouseSettingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        [_mouseSettingsButton setTitle:@"Mouse Input Mode" forState:UIControlStateNormal];
+        [_mouseSettingsButton setTitle:@"Modo de entrada del mouse" forState:UIControlStateNormal];
         _mouseSettingsButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
         [_mouseSettingsButton addTarget:self action:@selector(openMouseInputSettings) forControlEvents:UIControlEventTouchUpInside];
         [self.scrollView addSubview:_mouseSettingsButton];
     }
+#if !TARGET_OS_TV
+    [self applySunlinkStyle];
+#endif
 }
+
+#if !TARGET_OS_TV
+// Sunlink shows this screen in Spanish and in the colours of its icon. The storyboard keeps
+// upstream's English texts, so they are swapped here by their original wording; the settings
+// are read by segment index, never by title, so the values saved do not change.
+- (void)applySunlinkStyle {
+    NSDictionary<NSString*, NSString*>* spanish = @{
+        @"Settings": @"Ajustes",
+        @"Resolution": @"Resolución",
+        @"Frame Rate": @"Cuadros por segundo",
+        @"Touch Mode": @"Modo táctil",
+        @"On-Screen Controls": @"Controles en pantalla",
+        @"Optimize Game Settings": @"Optimizar ajustes del juego",
+        @"Multi-Controller Mode": @"Varios mandos",
+        @"Swap A/B and X/Y Buttons": @"Intercambiar A/B y X/Y",
+        @"Play Audio on PC": @"Audio en la PC",
+        @"Preferred Codec": @"Códec preferido",
+        @"HDR (Beta)": @"HDR (beta)",
+        @"Frame Pacing Preference": @"Ritmo de cuadros",
+        @"Citrix X1 Mouse Support": @"Mouse Citrix X1",
+        @"Statistics Overlay": @"Estadísticas en pantalla",
+        @"Yes": @"Sí",
+        @"Off": @"No",
+        @"Full": @"Completo",
+        @"Touchpad": @"Panel táctil",
+        @"Touchscreen": @"Pantalla táctil",
+        @"Smoothest Video": @"Video más fluido",
+        @"Lowest Latency": @"Menor latencia",
+        @"Single": @"Uno solo",
+    };
+    // The resolution segments share one row and grow with their titles, so they get short
+    // names of their own ("Full" there is the screen's native resolution).
+    [self translateView:self.resolutionSelector with:@{@"Safe Area": @"Segura", @"Full": @"Nativa", @"Custom": @"Otra"}];
+    [self translateView:self.view with:spanish];
+    // The storyboard sizes each label to its English text. The Spanish texts and the bitrate
+    // are longer, and each label sits alone above a full-width control, so it takes the row.
+    for (UIView* view in self.scrollView.subviews) {
+        if ([view isKindOfClass:[UILabel class]]) {
+            CGRect frame = view.frame;
+            frame.size.width = MAX(frame.size.width, self.scrollView.bounds.size.width - frame.origin.x - 16);
+            view.frame = frame;
+        }
+    }
+    self.view.backgroundColor = SunlinkNightColor();
+    SunlinkApplyAccent(self.view);
+}
+
+- (void)translateView:(UIView*)view with:(NSDictionary<NSString*, NSString*>*)spanish {
+    if ([view isKindOfClass:[UISegmentedControl class]]) {
+        UISegmentedControl* segments = (UISegmentedControl*)view;
+        for (NSUInteger i = 0; i < segments.numberOfSegments; i++) {
+            NSString* title = [segments titleForSegmentAtIndex:i];
+            if (title != nil && spanish[title] != nil) {
+                [segments setTitle:spanish[title] forSegmentAtIndex:i];
+            }
+        }
+        return;
+    }
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel* label = (UILabel*)view;
+        if (label.text != nil && spanish[label.text] != nil) {
+            label.text = spanish[label.text];
+        }
+    }
+    for (UIView* child in view.subviews) {
+        [self translateView:child with:spanish];
+    }
+}
+#endif
 
 - (void)openMouseInputSettings {
     UINavigationController *navigation = [MouseSettingsViewController navigationControllerWithHostCursorControl:nil done:nil apply:nil toggleStockCursor:nil];
     // The editor arranges the controls of a running stream, so say how to reach it from there.
     MouseSettingsViewController *settings = (MouseSettingsViewController *)navigation.viewControllers.firstObject;
-    settings.onScreenControlsNote = @"To move and resize the on-screen controls, open this screen during a stream: swipe in from the right edge or press ⌘⇧M, then tap Arrange On-Screen Controls. Swiping in from the left edge ends the stream. The controls show when Touch Mode is Touchpad.";
+    settings.onScreenControlsNote = @"Para mover los controles en pantalla y cambiar su tamaño, abrí esta pantalla durante una transmisión: deslizá desde el borde derecho o presioná ⌘⇧M, y después tocá Acomodar los controles en pantalla. Deslizar desde el borde izquierdo termina la transmisión. Los controles aparecen cuando Modo táctil está en Panel táctil.";
     [self presentViewController:navigation animated:YES completion:nil];
 }
 
@@ -369,10 +442,10 @@ BOOL isCustomResolution(CGSize res) {
 }
 
 - (void) promptCustomResolutionDialog {
-    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Enter Custom Resolution" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Resolución personalizada" message:nil preferredStyle:UIAlertControllerStyleAlert];
 
     [alertController addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-        textField.placeholder = @"Video Width";
+        textField.placeholder = @"Ancho del video";
         textField.clearButtonMode = UITextFieldViewModeAlways;
         textField.borderStyle = UITextBorderStyleRoundedRect;
         textField.keyboardType = UIKeyboardTypeNumberPad;
@@ -386,7 +459,7 @@ BOOL isCustomResolution(CGSize res) {
     }];
 
     [alertController addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-        textField.placeholder = @"Video Height";
+        textField.placeholder = @"Alto del video";
         textField.clearButtonMode = UITextFieldViewModeAlways;
         textField.borderStyle = UITextBorderStyleRoundedRect;
         textField.keyboardType = UIKeyboardTypeNumberPad;
@@ -434,12 +507,12 @@ BOOL isCustomResolution(CGSize res) {
         [self updateResolutionDisplayViewText];
         self->_lastSelectedResolutionIndex = [self.resolutionSelector selectedSegmentIndex];
         
-        UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Custom Resolution Selected" message: @"Custom resolutions are not officially supported by GeForce Experience, so it will not set your host display resolution. You will need to set it manually while in game.\n\nResolutions that are not supported by your client or host PC may cause streaming errors." preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Resolución personalizada elegida" message: @"La PC no cambia su pantalla a una resolución personalizada por sí sola, así que vas a tener que ajustarla a mano en el juego.\n\nLas resoluciones que no admitan este dispositivo o la PC pueden causar errores en la transmisión." preferredStyle:UIAlertControllerStyleAlert];
         [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alertController animated:YES completion:nil];
     }]];
 
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         // Restore the previous selection
         [self.resolutionSelector setSelectedSegmentIndex:self->_lastSelectedResolutionIndex];
     }]];
@@ -466,7 +539,7 @@ BOOL isCustomResolution(CGSize res) {
         [subview removeFromSuperview];
     }
     UILabel *label1 = [[UILabel alloc] init];
-    label1.text = @"Set PC/Game resolution: ";
+    label1.text = @"Resolución de la PC o del juego: ";
     label1.font = [UIFont systemFontOfSize:fontSize];
     [label1 sizeToFit];
     label1.frame = CGRectMake(padding, (viewFrameHeight - label1.frame.size.height) / 2, label1.frame.size.width, label1.frame.size.height);

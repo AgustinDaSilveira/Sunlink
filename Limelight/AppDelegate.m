@@ -7,6 +7,7 @@
 //
 
 #import "AppDelegate.h"
+#import "SunlinkTheme.h"
 
 @implementation AppDelegate
 
@@ -24,6 +25,13 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
 #if !TARGET_OS_TV
+    // The icon's amber for buttons and controls, and dark sheets, alerts and menus to match
+    // the night-blue screens.
+    self.window.tintColor = SunlinkAccentColor();
+    if (@available(iOS 13.0, *)) {
+        self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    }
+    
     UIApplicationShortcutItem* shortcut = [launchOptions valueForKey:UIApplicationLaunchOptionsShortcutItemKey];
     if (shortcut != nil) {
         _pcUuidToLoad = (NSString*)[shortcut.userInfo objectForKey:@"UUID"];

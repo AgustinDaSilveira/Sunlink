@@ -1,6 +1,7 @@
 #import "MouseSettingsViewController.h"
 #import "MouseInputSettings.h"
 #import "VideoDecoderRenderer.h"
+#import "SunlinkTheme.h"
 
 @implementation MouseSettingsViewController {
     MouseInputSettings *_settings;
@@ -29,11 +30,13 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Mouse Input Mode";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                                                                                            target:self
-                                                                                            action:@selector(done)];
+    self.title = @"Modo de entrada del mouse";
+    self.view.backgroundColor = SunlinkNightColor();
+    // A titled button, so it reads "Listo" whatever the iPad's language is.
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Listo"
+                                                                              style:UIBarButtonItemStyleDone
+                                                                             target:self
+                                                                             action:@selector(done)];
     _settings = [MouseInputSettings load];
     _scrollView = [[UIScrollView alloc] init];
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -70,8 +73,8 @@
         [self done];
         return;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could Not Send Cursor Shortcut"
-                                                                   message:@"Check the stream connection and try again if both cursors are still visible."
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"No se pudo enviar el atajo del cursor"
+                                                                   message:@"Revisá la conexión de la transmisión y probá de nuevo si todavía se ven los dos cursores."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -187,102 +190,98 @@
         [_rows.widthAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.widthAnchor constant:-40]
     ]];
 
-    [self addChoice:@"Mode" key:@"mode" options:@[
-        [MouseInputSettings nameForMode:MouseInputModeLegacy],
-        [MouseInputSettings nameForMode:MouseInputModeNativeDesktop],
-        [MouseInputSettings nameForMode:MouseInputModeRawGaming]
-    ]];
+    [self addChoice:@"Modo" key:@"mode" options:@[@"Clásico", @"Escritorio nativo", @"Juegos"]];
     if (_settings.mode == MouseInputModeNativeDesktop) {
-        [self addLabel:@"Recommended for remote desktops. Pointer speed follows iPadOS."];
-        [self addSwitch:@"Local Cursor" key:@"localCursor" rebuild:YES];
+        [self addLabel:@"Recomendado para escritorio remoto. La velocidad del puntero sigue la de iPadOS."];
+        [self addSwitch:@"Cursor local" key:@"localCursor" rebuild:YES];
         if (!_hostCursorControl || _hostCursorControl.boolValue) {
-            [self addSwitch:@"Hide Remote Cursor" key:@"hideRemoteCursor" rebuild:NO];
+            [self addSwitch:@"Ocultar el cursor remoto" key:@"hideRemoteCursor" rebuild:NO];
         } else if (_toggleStockCursor && _settings.localCursor) {
-            [self addSwitch:@"Hide Windows Cursor Automatically" key:@"hideRemoteCursor" rebuild:YES];
-            [self addLabel:@"Sunlink sends Sunshine's cursor shortcut when desktop mode starts and again when it ends."];
+            [self addSwitch:@"Ocultar el cursor de Windows automáticamente" key:@"hideRemoteCursor" rebuild:YES];
+            [self addLabel:@"Sunlink envía el atajo del cursor de Sunshine al entrar al modo escritorio y otra vez al salir."];
         }
         // The toggle only corrects a mismatch with the state Sunlink manages, so it is
         // offered only while Sunlink hides the Windows cursor automatically.
         if (_toggleStockCursor && _settings.localCursor && _settings.hideRemoteCursor) {
             UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
             toggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-            [toggle setTitle:@"Toggle Windows Cursor" forState:UIControlStateNormal];
+            [toggle setTitle:@"Mostrar u ocultar el cursor de Windows" forState:UIControlStateNormal];
             [toggle addTarget:self action:@selector(toggleCapturedCursor) forControlEvents:UIControlEventTouchUpInside];
             [toggle.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
             [_rows addArrangedSubview:toggle];
-            [self addLabel:@"Use this if both pointers are still visible, for example after Sunshine restarted."];
+            [self addLabel:@"Usalo si se siguen viendo los dos punteros, por ejemplo después de reiniciar Sunshine."];
         }
         if (_settings.localCursor) {
-            [self addChoice:@"Cursor Appearance" key:@"appearance"
-                    options:@[@"Native iPadOS Cursor", @"Windows Cursor", @"Custom Cursor"]];
+            [self addChoice:@"Apariencia del cursor" key:@"appearance"
+                    options:@[@"Cursor de iPadOS", @"Cursor de Windows", @"Personalizado"]];
             if (_settings.appearance != MouseCursorAppearanceNative) {
-                [self addSlider:@"Cursor Size" key:@"cursorSize" min:12 max:64 format:@"  %.0f pt"];
+                [self addSlider:@"Tamaño del cursor" key:@"cursorSize" min:12 max:64 format:@"  %.0f pt"];
             }
             if (_settings.appearance == MouseCursorAppearanceCustom) {
-                [self addChoice:@"Shape" key:@"cursorShape" options:@[@"Arrow", @"Crosshair", @"Dot"]];
-                [self addChoice:@"Color" key:@"cursorColor" options:@[@"White", @"Yellow", @"Cyan", @"Magenta"]];
+                [self addChoice:@"Forma" key:@"cursorShape" options:@[@"Flecha", @"Mira", @"Punto"]];
+                [self addChoice:@"Color" key:@"cursorColor" options:@[@"Blanco", @"Amarillo", @"Cian", @"Magenta"]];
             }
         }
     } else if (_settings.mode == MouseInputModeRawGaming) {
-        [self addSlider:@"Sensitivity" key:@"sensitivity" min:0.1 max:5 format:@"  %.2f×"];
-        [self addSlider:@"Horizontal Sensitivity" key:@"horizontalSensitivity" min:0.1 max:5 format:@"  %.2f×"];
-        [self addSlider:@"Vertical Sensitivity" key:@"verticalSensitivity" min:0.1 max:5 format:@"  %.2f×"];
-        [self addSlider:@"Acceleration" key:@"acceleration" min:0 max:2 format:@"  %.2f"];
+        [self addSlider:@"Sensibilidad" key:@"sensitivity" min:0.1 max:5 format:@"  %.2f×"];
+        [self addSlider:@"Sensibilidad horizontal" key:@"horizontalSensitivity" min:0.1 max:5 format:@"  %.2f×"];
+        [self addSlider:@"Sensibilidad vertical" key:@"verticalSensitivity" min:0.1 max:5 format:@"  %.2f×"];
+        [self addSlider:@"Aceleración" key:@"acceleration" min:0 max:2 format:@"  %.2f"];
     }
     if (_settings.mode != MouseInputModeLegacy) {
-        [self addSwitch:@"Invert Scrolling" key:@"invertScroll" rebuild:NO];
+        [self addSwitch:@"Invertir el desplazamiento" key:@"invertScroll" rebuild:NO];
     }
-    [self addSwitch:@"Input Diagnostics" key:@"diagnostics" rebuild:NO];
+    [self addSwitch:@"Diagnóstico de entrada" key:@"diagnostics" rebuild:NO];
 
     if (self.editOnScreenControls || self.onScreenControlsNote) {
-        UILabel *controls = [self labelWithText:@"On-Screen Controls"];
+        UILabel *controls = [self labelWithText:@"Controles en pantalla"];
         controls.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
         [_rows addArrangedSubview:controls];
         if (self.editOnScreenControls) {
             UIButton *arrange = [UIButton buttonWithType:UIButtonTypeSystem];
             arrange.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-            [arrange setTitle:@"Arrange On-Screen Controls" forState:UIControlStateNormal];
+            [arrange setTitle:@"Acomodar los controles en pantalla" forState:UIControlStateNormal];
             [arrange addTarget:self action:@selector(arrangeOnScreenControls) forControlEvents:UIControlEventTouchUpInside];
             [arrange.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
             [_rows addArrangedSubview:arrange];
-            [self addLabel:@"Drag the controls to move them, and pinch or use the slider to resize them. Simple, Full and the layouts shown with a controller connected each keep their own arrangement."];
+            [self addLabel:@"Arrastrá los controles para moverlos y pellizcá o usá la barra para cambiar su tamaño. Simple, Completo y las disposiciones que aparecen con un mando conectado guardan cada una su propio arreglo."];
         }
         else {
             [self addLabel:self.onScreenControlsNote];
         }
     }
 
-    UILabel *performance = [self labelWithText:@"Performance"];
+    UILabel *performance = [self labelWithText:@"Rendimiento"];
     performance.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     [_rows addArrangedSubview:performance];
-    [self addSwitch:@"Performance Meter" key:@"performanceMeter" rebuild:NO];
-    [self addChoice:@"Meter Style" key:@"meterStyle" options:@[@"Compact", @"Full"]];
-    [self addLabel:@"Compact shows latency, frame rate, RTT and bitrate on one line, plus losses or pauses when they happen. Full adds video, network, latency parts and pointer figures. ⌘⇧P cycles off, compact and full."];
-    [self addSwitch:@"Immediate Video Decode" key:@"immediateVideo" rebuild:NO];
-    [self addLabel:@"Decodes each frame as soon as it arrives and keeps the display at its highest refresh rate. On by default; applies to the next connection when Frame Pacing is set to Lowest Latency."];
+    [self addSwitch:@"Medidor de rendimiento" key:@"performanceMeter" rebuild:NO];
+    [self addChoice:@"Estilo del medidor" key:@"meterStyle" options:@[@"Compacto", @"Completo"]];
+    [self addLabel:@"Compacto muestra latencia, cuadros por segundo, RTT y tasa de bits en una línea, y las pérdidas o pausas cuando ocurren. Completo agrega video, red, partes de la latencia y datos del puntero. ⌘⇧P pasa por apagado, compacto y completo."];
+    [self addSwitch:@"Decodificar el video al instante" key:@"immediateVideo" rebuild:NO];
+    [self addLabel:@"Decodifica cada cuadro apenas llega y mantiene la pantalla en su frecuencia más alta. Viene activado; se aplica en la próxima conexión cuando Ritmo de cuadros está en Menor latencia."];
     if ([VideoDecoderRenderer supportsHardwareHEVC444]) {
-        [self addSwitch:@"Sharper Text (YUV 4:4:4)" key:@"fullChroma" rebuild:NO];
-        [self addLabel:@"Streams full colour resolution so coloured text and thin lines stay crisp. On by default; needs HEVC (Automatic or HEVC codec) and uses more bitrate (150 to 200 Mbps for games). Applies to the next connection."];
+        [self addSwitch:@"Texto más nítido (YUV 4:4:4)" key:@"fullChroma" rebuild:NO];
+        [self addLabel:@"Transmite el color con resolución completa para que el texto de color y las líneas finas se vean nítidos. Viene activado; necesita HEVC (códec Auto o HEVC) y usa más tasa de bits (150 a 200 Mbps en juegos). Se aplica en la próxima conexión."];
     }
     else {
-        [self addLabel:@"Sharper Text (YUV 4:4:4) is unavailable: this device does not decode HEVC 4:4:4 in hardware."];
+        [self addLabel:@"Texto más nítido (YUV 4:4:4) no está disponible: este dispositivo no decodifica HEVC 4:4:4 por hardware."];
     }
-    [self addSwitch:@"Smooth Gradients (10-bit)" key:@"deepColor" rebuild:NO];
+    [self addSwitch:@"Degradados suaves (10 bits)" key:@"deepColor" rebuild:NO];
     [self addLabel:[VideoDecoderRenderer supportsHardwareHEVC444TenBit] || ![VideoDecoderRenderer supportsHardwareHEVC444]
-        ? @"Streams 10-bit colour without turning on HDR, so dark gradients and shadows show no bands. On by default; needs HEVC or AV1. Applies to the next connection."
-        : @"Streams 10-bit colour without turning on HDR, so dark gradients and shadows show no bands. On by default; needs HEVC or AV1. This iPad cannot decode 4:4:4 at 10 bits, so this setting takes priority over Sharper Text. Applies to the next connection."];
-    [self addSwitch:@"Warn About Unstable Wi-Fi" key:@"wifiWarning" rebuild:NO];
-    [self addLabel:@"Shows a short notice when the network keeps delaying video frames, which usually means a weak Wi-Fi signal on the iPad."];
-    [self addSwitch:@"Send Stats to PC" key:@"telemetry" rebuild:NO];
-    [self addLabel:@"Sends the meter figures once per second to UDP port 48100 on the streaming PC, where the Sunlink telemetry logger keeps them for analysis. They stay on your network."];
+        ? @"Transmite color de 10 bits sin activar HDR, así los degradados oscuros y las sombras no muestran bandas. Viene activado; necesita HEVC o AV1. Se aplica en la próxima conexión."
+        : @"Transmite color de 10 bits sin activar HDR, así los degradados oscuros y las sombras no muestran bandas. Viene activado; necesita HEVC o AV1. Este iPad no decodifica 4:4:4 a 10 bits, así que este ajuste tiene prioridad sobre Texto más nítido. Se aplica en la próxima conexión."];
+    [self addSwitch:@"Avisar si el Wi-Fi es inestable" key:@"wifiWarning" rebuild:NO];
+    [self addLabel:@"Muestra un aviso breve cuando la red sigue demorando cuadros de video, lo que suele indicar una señal de Wi-Fi débil en el iPad."];
+    [self addSwitch:@"Enviar estadísticas a la PC" key:@"telemetry" rebuild:NO];
+    [self addLabel:@"Envía los datos del medidor una vez por segundo al puerto UDP 48100 de la PC, donde el registro de telemetría de Sunlink los guarda para analizarlos. No salen de tu red."];
 
     UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
     reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-    [reset setTitle:@"Restore Defaults" forState:UIControlStateNormal];
+    [reset setTitle:@"Restablecer valores" forState:UIControlStateNormal];
     [reset addTarget:self action:@selector(resetSettings) forControlEvents:UIControlEventTouchUpInside];
     [reset.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [_rows addArrangedSubview:reset];
-
+    SunlinkApplyAccent(_rows);
 }
 
 - (void)resetSettings {
