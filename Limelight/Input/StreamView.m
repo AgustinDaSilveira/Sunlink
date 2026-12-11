@@ -223,6 +223,14 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 - (BOOL) editOnScreenControlsWithCompletion:(void (^)(void))completion {
     return [onScreenControls beginEditingWithCompletion:completion];
 }
+
+- (BOOL) isOnScreenControlTouch:(UITouch*)touch {
+    return [onScreenControls isTouchOnControl:touch];
+}
+
+- (BOOL) isHoldingOnScreenControl {
+    return [onScreenControls isHoldingControl];
+}
 #endif
 
 - (OnScreenControlsLevel) getCurrentOscState {

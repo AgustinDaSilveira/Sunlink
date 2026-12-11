@@ -77,4 +77,35 @@ static inline int OSCPickRect(const OSCRect *rects, int count, double x, double 
     return best;
 }
 
+// Whether a point dx, dy from a stick's centre lies on its ring of the given radius.
+static inline int OSCPointInCircle(double dx, double dy, double radius) {
+    return radius > 0 && dx * dx + dy * dy <= radius * radius;
+}
+
+// Stick for a finger dx, dy points from the centre of a ring with the given radius. The knob
+// follows the finger inside the square around the ring and each axis gives -1...1, with down
+// positive as on screen. As in Moonlight, an axis below deadZone gives 0, which also keeps a
+// push that is almost straight on one axis.
+static inline void OSCStickPosition(double dx, double dy, double radius, double deadZone,
+                                    double *knobX, double *knobY, double *valueX, double *valueY) {
+    if (!(radius > 0) || !(dx == dx) || !(dy == dy)) {
+        *knobX = *knobY = *valueX = *valueY = 0;
+        return;
+    }
+    dx = dx < -radius ? -radius : dx > radius ? radius : dx;
+    dy = dy < -radius ? -radius : dy > radius ? radius : dy;
+    *knobX = dx;
+    *knobY = dy;
+    double x = dx / radius;
+    double y = dy / radius;
+    if (x > -deadZone && x < deadZone) {
+        x = 0;
+    }
+    if (y > -deadZone && y < deadZone) {
+        y = 0;
+    }
+    *valueX = x;
+    *valueY = y;
+}
+
 #endif

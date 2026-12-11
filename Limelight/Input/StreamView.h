@@ -39,6 +39,10 @@
 // controls are showing. The completion runs when the user taps Done or Cancel.
 - (BOOL) canEditOnScreenControls;
 - (BOOL) editOnScreenControlsWithCompletion:(void (^)(void))completion;
+// Whether a touch lands on an on-screen control, so edge swipes can leave it alone.
+- (BOOL) isOnScreenControlTouch:(UITouch*)touch;
+// Whether a finger is holding an on-screen control right now.
+- (BOOL) isHoldingOnScreenControl;
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
 - (void) applyMouseSettings:(MouseInputSettings*)settings;
 - (void) setMouseInputActive:(BOOL)active;

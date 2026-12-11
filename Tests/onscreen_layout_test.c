@@ -67,10 +67,52 @@ static void test_pick(void) {
     puts("PASS pick the control under a finger");
 }
 
+static void test_stick(void) {
+    double kx, ky, x, y;
+    // An 80 pt ring at the default size has a 40 pt radius.
+    assert(OSCPointInCircle(0, 0, 40));
+    assert(OSCPointInCircle(30, -25, 40));
+    assert(OSCPointInCircle(40, 0, 40));
+    assert(!OSCPointInCircle(30, 30, 40));
+    assert(!OSCPointInCircle(0, 0, 0));
+    
+    // At rest and inside the dead zone: no input, knob still follows the finger.
+    OSCStickPosition(0, 0, 40, 0.1, &kx, &ky, &x, &y);
+    assert(kx == 0 && ky == 0 && x == 0 && y == 0);
+    OSCStickPosition(2, -3, 40, 0.1, &kx, &ky, &x, &y);
+    assert(kx == 2 && ky == -3 && x == 0 && y == 0);
+    
+    // Straight pushes.
+    OSCStickPosition(20, 0, 40, 0.1, &kx, &ky, &x, &y);
+    assert(x == 0.5 && y == 0);
+    OSCStickPosition(0, -40, 40, 0.1, &kx, &ky, &x, &y);
+    assert(x == 0 && y == -1);
+    
+    // The dead zone works per axis, as in Moonlight: an almost straight push stays straight.
+    OSCStickPosition(20, 3, 40, 0.1, &kx, &ky, &x, &y);
+    assert(x == 0.5 && y == 0 && ky == 3);
+    OSCStickPosition(3.2, 3.2, 40, 0.1, &kx, &ky, &x, &y);
+    assert(x == 0 && y == 0);
+    OSCStickPosition(20, -20, 40, 0.1, &kx, &ky, &x, &y);
+    assert(x == 0.5 && y == -0.5);
+    
+    // Past the ring the knob and value stop at its square, as before.
+    OSCStickPosition(100, -100, 40, 0.1, &kx, &ky, &x, &y);
+    assert(kx == 40 && ky == -40 && x == 1 && y == -1);
+    
+    // Bad input gives no input.
+    OSCStickPosition(NAN, 5, 40, 0.1, &kx, &ky, &x, &y);
+    assert(kx == 0 && ky == 0 && x == 0 && y == 0);
+    OSCStickPosition(5, 5, 0, 0.1, &kx, &ky, &x, &y);
+    assert(x == 0 && y == 0);
+    puts("PASS stick position and per-axis dead zone");
+}
+
 int main(void) {
     test_scale();
     test_clamp_axis();
     test_fraction();
     test_pick();
+    test_stick();
     return 0;
 }

@@ -34,6 +34,9 @@
 - (id)initWithRefreshRate:(float)arg1 videoDynamicRange:(int)arg2;
 @end
 
+@interface StreamFrameViewController () <UIGestureRecognizerDelegate>
+@end
+
 @implementation StreamFrameViewController {
     ControllerSupport *_controllerSupport;
     StreamManager *_streamMan;
@@ -160,6 +163,7 @@
     _exitSwipeRecognizer.delaysTouchesBegan = NO;
     _exitSwipeRecognizer.delaysTouchesEnded = NO;
     _exitSwipeRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    _exitSwipeRecognizer.delegate = self;
     
     [self.view addGestureRecognizer:_exitSwipeRecognizer];
     if (@available(iOS 14.0, *)) {
@@ -167,6 +171,7 @@
         _mouseSettingsSwipeRecognizer.edges = UIRectEdgeRight;
         _mouseSettingsSwipeRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
         _mouseSettingsSwipeRecognizer.delaysTouchesBegan = YES;
+        _mouseSettingsSwipeRecognizer.delegate = self;
         [self.view addGestureRecognizer:_mouseSettingsSwipeRecognizer];
         // The stream view sends every key to the PC, so it hands over Sunlink's shortcuts itself.
         __weak StreamFrameViewController *weakSelf = self;
@@ -681,6 +686,27 @@
     
     [self returnToMainFrame];
 }
+
+#if !TARGET_OS_TV
+// A finger that lands on an on-screen control is playing, not swiping. Otherwise a stick or
+// button placed at the edge could end the stream or open the mouse sheet when dragged inwards,
+// and the sheet's swipe, which holds back touches until it fails, could delay the first touch.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == _exitSwipeRecognizer || gestureRecognizer == _mouseSettingsSwipeRecognizer) {
+        return ![_streamView isOnScreenControlTouch:touch];
+    }
+    return YES;
+}
+
+// While a finger holds a control, a swipe from the edge is a hand brushing it mid-game. The
+// control's own touch no longer reaches these recognizers, so this keeps them from starting.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == _exitSwipeRecognizer || gestureRecognizer == _mouseSettingsSwipeRecognizer) {
+        return ![_streamView isHoldingOnScreenControl];
+    }
+    return YES;
+}
+#endif
 
 - (void) connectionStarted {
     Log(LOG_I, @"Connection started");

@@ -39,6 +39,11 @@ typedef NS_ENUM(NSInteger, OnScreenControlsLevel) {
 - (BOOL) canEditLayout;
 - (BOOL) beginEditingWithCompletion:(void (^)(void))completion;
 - (BOOL) isEditing;
+// Whether a touch lands on a control that is showing, so the screen-edge swipes can leave it
+// alone.
+- (BOOL) isTouchOnControl:(UITouch*)touch;
+// Whether a finger is holding a control right now.
+- (BOOL) isHoldingControl;
 #endif
 
 @end

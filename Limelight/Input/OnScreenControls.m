@@ -50,6 +50,11 @@ static CGRect OSCCenteredFrame(CGPoint center, CGSize size, CGFloat scale) {
     return CGRectMake(center.x - width / 2, center.y - height / 2, width, height);
 }
 
+// A finger is still on the glass. A held touch that missed its end must not block anything.
+static BOOL OSCTouchIsDown(UITouch* touch) {
+    return touch != nil && touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled;
+}
+
 @interface OnScreenControls ()
 - (BOOL) isElementVisible:(NSInteger)element;
 - (CGRect) frameOfElement:(NSInteger)element;
@@ -64,6 +69,7 @@ static void OSCAddTouch(NSMutableSet* touches, UITouch* touch) {
 
 @interface OnScreenControls ()
 - (NSInteger) elementAtPoint:(CGPoint)point;
+- (NSInteger) elementAtPoint:(CGPoint)point slop:(double)slop;
 - (CGPoint) centerOfElement:(NSInteger)element;
 - (CGFloat) scaleOfElement:(NSInteger)element;
 - (NSString*) nameOfElement:(NSInteger)element;
@@ -236,6 +242,19 @@ static float L3_Y;
     _leftStick = [CALayer layer];
     _rightStick = [CALayer layer];
     
+    // Standalone layers ease every change over a quarter of a second, so the stick knob trailed
+    // the finger and the L3 and R3 outline faded in. Every change now shows on the next frame.
+    NSNull* none = [NSNull null];
+    NSDictionary* immediate = @{@"position": none, @"bounds": none, @"contents": none,
+                                @"borderWidth": none, @"borderColor": none, @"cornerRadius": none};
+    for (CALayer* layer in @[_aButton, _bButton, _xButton, _yButton,
+                             _upButton, _downButton, _leftButton, _rightButton,
+                             _l1Button, _r1Button, _l2Button, _r2Button, _l3Button, _r3Button,
+                             _startButton, _selectButton,
+                             _leftStickBackground, _rightStickBackground, _leftStick, _rightStick]) {
+        layer.actions = immediate;
+    }
+
     for (NSInteger element = 0; element < OSCElementCount; element++) {
         _scale[element] = 1;
     }
@@ -724,57 +743,50 @@ static float L3_Y;
     [_r3Button removeFromSuperlayer];
 }
 
+// Puts the stick's knob under the finger and sets the stick from that position.
+- (void) moveStick:(NSInteger)element toLocation:(CGPoint)location {
+    BOOL left = element == OSCElementLeftStick;
+    CGPoint center = _center[element];
+    float innerSize = left ? _lsInnerSize : _rsInnerSize;
+    double knobX, knobY, valueX, valueY;
+    OSCStickPosition(location.x - center.x, location.y - center.y,
+                     (left ? _lsOuterSize : _rsOuterSize) / 2, STICK_DEAD_ZONE,
+                     &knobX, &knobY, &valueX, &valueY);
+    
+    CALayer* knob = left ? _leftStick : _rightStick;
+    knob.frame = CGRectMake(center.x + knobX - innerSize / 2, center.y + knobY - innerSize / 2, innerSize, innerSize);
+    
+    short x = (short)(0x7FFE * valueX);
+    short y = (short)(0x7FFE * -valueY);
+    if (left) {
+        [_controllerSupport updateLeftStick:_controller x:x y:y];
+    }
+    else {
+        [_controllerSupport updateRightStick:_controller x:x y:y];
+    }
+}
+
+// A stick can be grabbed anywhere on its ring, not only on the smaller knob.
+- (BOOL) stick:(NSInteger)element containsPoint:(CGPoint)point {
+    BOOL left = element == OSCElementLeftStick;
+    if ((left ? _leftStickBackground : _rightStickBackground).superlayer == nil) {
+        return NO;
+    }
+    CGPoint center = _center[element];
+    return OSCPointInCircle(point.x - center.x, point.y - center.y, (left ? _lsOuterSize : _rsOuterSize) / 2) != 0;
+}
+
 - (BOOL) handleTouchMovedEvent:touches {
     BOOL updated = false;
     BOOL buttonTouch = false;
-    CGPoint ls = _center[OSCElementLeftStick];
-    CGPoint rs = _center[OSCElementRightStick];
-    float rsMaxX = rs.x + _rsOuterSize / 2;
-    float rsMaxY = rs.y + _rsOuterSize / 2;
-    float rsMinX = rs.x - _rsOuterSize / 2;
-    float rsMinY = rs.y - _rsOuterSize / 2;
-    float lsMaxX = ls.x + _lsOuterSize / 2;
-    float lsMaxY = ls.y + _lsOuterSize / 2;
-    float lsMinX = ls.x - _lsOuterSize / 2;
-    float lsMinY = ls.y - _lsOuterSize / 2;
     
     for (UITouch* touch in touches) {
         CGPoint touchLocation = [touch locationInView:_view];
-        float xLoc = touchLocation.x;
-        float yLoc = touchLocation.y;
         if (touch == _lsTouch) {
-            if (xLoc > lsMaxX) xLoc = lsMaxX;
-            if (xLoc < lsMinX) xLoc = lsMinX;
-            if (yLoc > lsMaxY) yLoc = lsMaxY;
-            if (yLoc < lsMinY) yLoc = lsMinY;
-            
-            _leftStick.frame = CGRectMake(xLoc - _lsInnerSize / 2, yLoc - _lsInnerSize / 2, _lsInnerSize, _lsInnerSize);
-            
-            float xStickVal = (xLoc - ls.x) / (lsMaxX - ls.x);
-            float yStickVal = (yLoc - ls.y) / (lsMaxY - ls.y);
-            
-            if (fabsf(xStickVal) < STICK_DEAD_ZONE) xStickVal = 0;
-            if (fabsf(yStickVal) < STICK_DEAD_ZONE) yStickVal = 0;
-            
-            [_controllerSupport updateLeftStick:_controller x:0x7FFE * xStickVal y:0x7FFE * -yStickVal];
-            
+            [self moveStick:OSCElementLeftStick toLocation:touchLocation];
             updated = true;
         } else if (touch == _rsTouch) {
-            if (xLoc > rsMaxX) xLoc = rsMaxX;
-            if (xLoc < rsMinX) xLoc = rsMinX;
-            if (yLoc > rsMaxY) yLoc = rsMaxY;
-            if (yLoc < rsMinY) yLoc = rsMinY;
-            
-            _rightStick.frame = CGRectMake(xLoc - _rsInnerSize / 2, yLoc - _rsInnerSize / 2, _rsInnerSize, _rsInnerSize);
-            
-            float xStickVal = (xLoc - rs.x) / (rsMaxX - rs.x);
-            float yStickVal = (yLoc - rs.y) / (rsMaxY - rs.y);
-            
-            if (fabsf(xStickVal) < STICK_DEAD_ZONE) xStickVal = 0;
-            if (fabsf(yStickVal) < STICK_DEAD_ZONE) yStickVal = 0;
-            
-            [_controllerSupport updateRightStick:_controller x:0x7FFE * xStickVal y:0x7FFE * -yStickVal];
-            
+            [self moveStick:OSCElementRightStick toLocation:touchLocation];
             updated = true;
         } else if (touch == _dpadTouch) {
             [_controllerSupport clearButtonFlag:_controller
@@ -915,30 +927,58 @@ static float L3_Y;
             r3Set = !r3Set;
             _r3Touch = touch;
             updated = true;
-        } else if (_leftStick.superlayer != nil && [_leftStick.presentationLayer hitTest:touchLocation]) {
-            if (l3TouchStart != nil) {
-                // Find elapsed time and convert to milliseconds
-                // Use (-) modifier to conversion since receiver is earlier than now
-                double l3TouchTime = [l3TouchStart timeIntervalSinceNow] * -1000.0;
-                if (l3TouchTime < STICK_CLICK_RATE) {
-                    [_controllerSupport setButtonFlag:_controller flags:LS_CLK_FLAG];
-                    updated = true;
-                }
+        } else if ([self stick:OSCElementLeftStick containsPoint:touchLocation]) {
+            if (OSCTouchIsDown(_lsTouch)) {
+                // Another finger already holds the stick; this one must not take it over.
+                [_deadTouches addObject:touch];
+                updated = true;
             }
-            _lsTouch = touch;
-            stickTouch = true;
-        } else if (_rightStick.superlayer != nil && [_rightStick.presentationLayer hitTest:touchLocation]) {
-            if (r3TouchStart != nil) {
-                // Find elapsed time and convert to milliseconds
-                // Use (-) modifier to conversion since receiver is earlier than now
-                double r3TouchTime = [r3TouchStart timeIntervalSinceNow] * -1000.0;
-                if (r3TouchTime < STICK_CLICK_RATE) {
-                    [_controllerSupport setButtonFlag:_controller flags:RS_CLK_FLAG];
-                    updated = true;
+            else {
+                // The quick second tap that clicks L3 counts on the knob only, so a thumb that
+                // leaves the ring and lands again during a fast swipe does not click.
+                BOOL click = NO;
+                CGPoint ls = _center[OSCElementLeftStick];
+                if (l3TouchStart != nil && OSCPointInCircle(touchLocation.x - ls.x, touchLocation.y - ls.y, _lsInnerSize / 2)) {
+                    // Find elapsed time and convert to milliseconds
+                    // Use (-) modifier to conversion since receiver is earlier than now
+                    double l3TouchTime = [l3TouchStart timeIntervalSinceNow] * -1000.0;
+                    if (l3TouchTime < STICK_CLICK_RATE) {
+                        [_controllerSupport setButtonFlag:_controller flags:LS_CLK_FLAG];
+                        click = YES;
+                    }
                 }
+                _lsTouch = touch;
+                if (!click) {
+                    // Use where the finger lands right away instead of waiting for it to move.
+                    [self moveStick:OSCElementLeftStick toLocation:touchLocation];
+                }
+                stickTouch = true;
+                updated = true;
             }
-            _rsTouch = touch;
-            stickTouch = true;
+        } else if ([self stick:OSCElementRightStick containsPoint:touchLocation]) {
+            if (OSCTouchIsDown(_rsTouch)) {
+                [_deadTouches addObject:touch];
+                updated = true;
+            }
+            else {
+                BOOL click = NO;
+                CGPoint rs = _center[OSCElementRightStick];
+                if (r3TouchStart != nil && OSCPointInCircle(touchLocation.x - rs.x, touchLocation.y - rs.y, _rsInnerSize / 2)) {
+                    // Find elapsed time and convert to milliseconds
+                    // Use (-) modifier to conversion since receiver is earlier than now
+                    double r3TouchTime = [r3TouchStart timeIntervalSinceNow] * -1000.0;
+                    if (r3TouchTime < STICK_CLICK_RATE) {
+                        [_controllerSupport setButtonFlag:_controller flags:RS_CLK_FLAG];
+                        click = YES;
+                    }
+                }
+                _rsTouch = touch;
+                if (!click) {
+                    [self moveStick:OSCElementRightStick toLocation:touchLocation];
+                }
+                stickTouch = true;
+                updated = true;
+            }
         }
         if (!updated && !stickTouch && [self isInDeadZone:touch]) {
             [_deadTouches addObject:touch];
@@ -1242,6 +1282,28 @@ static float L3_Y;
     return _editor != nil;
 }
 
+- (BOOL) isTouchOnControl:(UITouch*)touch {
+    if (!_visible || _level == OnScreenControlsLevelOff) {
+        return NO;
+    }
+    // No slop: a spot near a control that does nothing must still allow the swipe.
+    return [self elementAtPoint:[touch locationInView:_view] slop:0] >= 0;
+}
+
+- (BOOL) isHoldingControl {
+    UITouch* held[] = {_aTouch, _bTouch, _xTouch, _yTouch, _dpadTouch, _lsTouch, _rsTouch,
+                       _startTouch, _selectTouch, _l1Touch, _r1Touch, _l2Touch, _r2Touch,
+                       _l3Touch, _r3Touch};
+    for (size_t i = 0; i < sizeof(held) / sizeof(held[0]); i++) {
+        if (OSCTouchIsDown(held[i])) {
+            return YES;
+        }
+    }
+    // Touches in the dead zone around the controls do not count: the edge swipe's own finger
+    // usually lands there, since the zones reach the screen edges, and would block itself.
+    return NO;
+}
+
 - (BOOL) beginEditingWithCompletion:(void (^)(void))completion {
     if (_editor != nil || ![self canEditLayout]) {
         return NO;
@@ -1315,14 +1377,18 @@ static float L3_Y;
 }
 
 - (NSInteger) elementAtPoint:(CGPoint)point {
+    // A little slop so small buttons are easy to grab.
+    return [self elementAtPoint:point slop:12];
+}
+
+- (NSInteger) elementAtPoint:(CGPoint)point slop:(double)slop {
     OSCRect rects[OSCElementCount];
     for (NSInteger element = 0; element < OSCElementCount; element++) {
         CGRect frame = [self frameOfElement:element];
         rects[element] = CGRectIsNull(frame) ? (OSCRect){0, 0, 0, 0}
                                              : (OSCRect){frame.origin.x, frame.origin.y, frame.size.width, frame.size.height};
     }
-    // A little slop so small buttons are easy to grab.
-    return OSCPickRect(rects, (int)OSCElementCount, point.x, point.y, 12);
+    return OSCPickRect(rects, (int)OSCElementCount, point.x, point.y, slop);
 }
 
 - (CGPoint) centerOfElement:(NSInteger)element {
